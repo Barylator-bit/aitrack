@@ -77,23 +77,17 @@ void OCVCamera::start_camera()
 	cap.set(cv::CAP_PROP_FRAME_HEIGHT, this->height);
 	cap.set(cv::CAP_PROP_FPS, this->fps);
 
-	// Ekspozycja:
-	//  exposure < 0  -> "Custom brightness" odznaczone -> automatyczna ekspozycja
-	//  exposure >= 0 -> wartość suwaka Exposure (0..254) -> ręczna ekspozycja
-	// Suwak mapujemy na skalę DirectShow (log2 sekund): -11 (ok. 0.5 ms) .. -3 (125 ms).
-	// Domyślna pozycja suwaka (144) daje -6, czyli ok. 15.6 ms - mieści się w 30 kl/s.
-	if (exposure >= 0)
+	// Ekspozycja: program NIE wysyła już żadnych wartości ekspozycji do kamery
+	// (każda kamera ma inny zakres, a sterownik zapamiętuje ustawienie także po zamknięciu programu).
+	// Zamiast tego, gdy "Custom brightness" jest zaznaczone, przy pierwszym starcie śledzenia
+	// w danym uruchomieniu programu otwieramy natywne okno ustawień sterownika kamery.
+	// Tam użytkownik ustawia ekspozycję/jasność suwakami samej kamery i może zaznaczyć "Auto".
+	static bool settings_dialog_shown = false;
+	if (exposure >= 0 && !settings_dialog_shown)
 	{
-		int dshow_exposure = -11 + (int)std::lround(exposure * 8.0 / 254.0);
-		cap.set(cv::CAP_PROP_AUTO_EXPOSURE, 0);
-		bool ok = cap.set(cv::CAP_PROP_EXPOSURE, dshow_exposure);
-		std::cout << "[Camera] Manual exposure requested: slider=" << (int)exposure
-			<< " -> " << dshow_exposure << (ok ? " (accepted)" : " (REJECTED by driver)") << std::endl;
-	}
-	else
-	{
-		cap.set(cv::CAP_PROP_AUTO_EXPOSURE, 1);
-		std::cout << "[Camera] Auto exposure" << std::endl;
+		settings_dialog_shown = true;
+		bool ok = cap.set(cv::CAP_PROP_SETTINGS, 1);
+		std::cout << "[Camera] Driver settings dialog " << (ok ? "opened" : "NOT available for this backend") << std::endl;
 	}
 
 	std::cout << "[Camera] Backend: " << cap.getBackendName()
