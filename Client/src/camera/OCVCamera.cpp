@@ -1,8 +1,23 @@
 #include "OCVCamera.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
+
+
+// Tryb kamery do eksperymentów, wybierany zmienną środowiskową AITRACK_CAM
+// (ustawianą w wierszu poleceń przed uruchomieniem: set AITRACK_CAM=msmf):
+//   brak / "dshow" -> DirectShow, jak w oryginale (domyślnie)
+//   "mjpg"         -> DirectShow + wymuszony format MJPG
+//   "msmf"         -> Media Foundation (to samo API, którego używa aplikacja Kamera w Windows)
+//   "msmf_mjpg"    -> Media Foundation + wymuszony format MJPG
+static std::string get_cam_mode()
+{
+	const char* v = std::getenv("AITRACK_CAM");
+	return v ? std::string(v) : std::string("dshow");
+}
 
 
 OCVCamera::OCVCamera(int width, int height, int fps, int index) :
@@ -11,11 +26,14 @@ OCVCamera::OCVCamera(int width, int height, int fps, int index) :
 	cap(),
 	cam_index(index)
 {
-	CV_BACKEND = cv::CAP_DSHOW;
+	const std::string mode = get_cam_mode();
+	const bool prefer_msmf = (mode.rfind("msmf", 0) == 0);
+
+	CV_BACKEND = prefer_msmf ? cv::CAP_MSMF : cv::CAP_DSHOW;
 	if (!is_camera_available())
 	{
-		// Check again with Media foundation backend
-		CV_BACKEND = cv::CAP_MSMF;
+		// Spróbuj drugiego backendu
+		CV_BACKEND = prefer_msmf ? cv::CAP_DSHOW : cv::CAP_MSMF;
 		if (!is_camera_available())
 			throw std::runtime_error("No compatible camera found.");
 	}
@@ -70,6 +88,14 @@ void OCVCamera::start_camera()
 		throw std::runtime_error("No compatible camera found.");
 	}
 
+	// Wymuszenie MJPG (musi być przed ustawieniem rozdzielczości)
+	const std::string mode = get_cam_mode();
+	if (mode.find("mjpg") != std::string::npos)
+	{
+		bool ok = cap.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('M', 'J', 'P', 'G'));
+		std::cout << "[Camera] MJPG requested: " << (ok ? "accepted" : "REJECTED") << std::endl;
+	}
+
 	// Force its properties each time we start the camera
 	// because if we force them with the device switched off
 	// bugs will occur (tiling, for example).
@@ -90,6 +116,14 @@ void OCVCamera::start_camera()
 		std::cout << "[Camera] Driver settings dialog " << (ok ? "opened" : "NOT available for this backend") << std::endl;
 	}
 
+	int fourcc = (int)cap.get(cv::CAP_PROP_FOURCC);
+	char fourcc_str[5] = {
+		(char)(fourcc & 0xFF), (char)((fourcc >> 8) & 0xFF),
+		(char)((fourcc >> 16) & 0xFF), (char)((fourcc >> 24) & 0xFF), 0 };
+	for (int i = 0; i < 4; i++)
+		if (fourcc_str[i] < 32 || fourcc_str[i] > 126) fourcc_str[i] = '?';
+
+	std::cout << "[Camera] Mode: " << mode << "  format: " << fourcc_str << std::endl;
 	std::cout << "[Camera] Backend: " << cap.getBackendName()
 		<< "  size: " << cap.get(cv::CAP_PROP_FRAME_WIDTH) << "x" << cap.get(cv::CAP_PROP_FRAME_HEIGHT)
 		<< "  fps (reported): " << cap.get(cv::CAP_PROP_FPS)
