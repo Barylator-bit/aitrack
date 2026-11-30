@@ -93,7 +93,7 @@ Presenter::Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, s
 	{
 		logger->info("Checking for updates");
 		update_chkr = std::make_unique<UpdateChecker>(std::string(AITRACK_VERSION), (IUpdateSub*)this);
-		update_chkr->get_latest_update(std::string("AIRLegend/aitrack"));
+		update_chkr->get_latest_update(std::string("Barylator-bit/aitrack"));
 	}
 
 	sync_ui_inputs();
@@ -447,7 +447,7 @@ void Presenter::on_update_check_completed(bool update_exists)
 {
 	if (update_exists)
 	{
-		this->view->show_message("New update available. Check https://github.com/AIRLegend/aitrack/releases", MSG_SEVERITY::NORMAL);
+		this->view->show_message("New update available. Check https://github.com/Barylator-bit/aitrack/releases", MSG_SEVERITY::NORMAL);
 		this->logger->info("New release has been found.");
 	}
 	
