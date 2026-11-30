@@ -1,6 +1,12 @@
 #include "ConfigWindow.h"
 #include <string>
 
+#include <QDesktopServices>
+#include <QUrl>
+#include <QPushButton>
+
+#include "DarkTitleBar.h"
+
 ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 	: QWidget(parent), calibration_window((IRootView* )this)
 {
@@ -19,7 +25,7 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 
 	input_camera = gp_box_camera_prefs->findChild<QComboBox*>("cameraIdSelector");
 	width_selector = gp_box_camera_prefs->findChild<QSpinBox*>("imgWidthSelector");
-	height_selector = gp_box_camera_prefs->findChild<QSpinBox*>("imgHeightSelector"); 
+	height_selector = gp_box_camera_prefs->findChild<QSpinBox*>("imgHeightSelector");
 	fps_selector = gp_box_camera_prefs->findChild<QSpinBox*>("fpsSelector");
 	gain_slider = gp_box_image_prefs->findChild<QSlider*>("sliderGain");
 	exposure_slider = gp_box_image_prefs->findChild<QSlider*>("sliderExposure");
@@ -34,6 +40,31 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 	cb_modelType = gp_box_priors->findChild<QComboBox*>("modeltypeSelect");
 	distance_param = gp_box_priors->findChild<QLineEdit*>("distanceField");
 	fov_param = gp_box_priors->findChild<QLineEdit*>("fovField");
+
+	// --- v1.0-alpha: zmiany interfejsu ---
+
+	// 1) "Custom brightness" (gain/exposure) ukryte - ustawienia obrazu robimy
+	//    w ustawieniach kamery Windows (przycisk poniżej), nie w AITracku.
+	gp_box_image_prefs->setChecked(false);
+	gp_box_image_prefs->hide();
+
+	// 2) Przycisk otwierający ustawienia kamer w Windows (jasność, kontrast, reset itd.)
+	QPushButton* btn_cam_settings = new QPushButton(QString::fromUtf8("Ustawienia kamery (Windows)"), gp_box_camera_prefs);
+	btn_cam_settings->setGeometry(20, 150, 151, 30);
+	// (teksty w interfejsie bez polskich znaków, żeby kompilator nie zepsuł kodowania)
+	btn_cam_settings->setToolTip(QString(
+		"Otwiera Ustawienia Windows > Kamery: jasnosc, kontrast, "
+		"reset ustawien kamery (np. gdy obraz jest za ciemny)."));
+	connect(btn_cam_settings, &QPushButton::released, this, []() {
+		QDesktopServices::openUrl(QUrl("ms-settings:camera"));
+	});
+
+	// 3) Automatyczne sprawdzanie aktualizacji - na razie wyłączone i ukryte.
+	check_auto_update->setChecked(false);
+	check_auto_update->hide();
+
+	// Ciemny pasek tytułu (Windows 10/11)
+	set_dark_title_bar(this);
 
 
 	connect(btn_apply, SIGNAL(released()), this, SLOT(onApplyClick()));
@@ -53,7 +84,7 @@ void ConfigWindow::onCalibrateClick() {
 }
 
 
-void ConfigWindow::connect_presenter(IPresenter* presenter) 
+void ConfigWindow::connect_presenter(IPresenter* presenter)
 {
 	if (presenter != nullptr)
 	{
@@ -79,8 +110,9 @@ void ConfigWindow::set_tracking_mode(bool is_tracking)
 ConfigData ConfigWindow::get_inputs()
 {
 	ConfigData conf = ConfigData();
-	conf.cam_gain = gp_box_image_prefs->isChecked() ? gain_slider->value() : -1;
-	conf.cam_exposure = gp_box_image_prefs->isChecked() ? exposure_slider->value() : -1;
+	// Gain/exposure nie są już ustawiane z AITracka (sekcja ukryta) - zawsze "auto".
+	conf.cam_gain = -1;
+	conf.cam_exposure = -1;
 	conf.video_fps = fps_selector->value();
 	conf.video_width = width_selector->value();
 	conf.video_height = height_selector->value();
@@ -91,7 +123,7 @@ ConfigData ConfigWindow::get_inputs()
 	conf.port = port_field->text().toInt();
 	conf.use_landmark_stab = check_stabilization_landmarks->isChecked();
 	conf.selected_model = cb_modelType->currentIndex();
-	conf.autocheck_updates = check_auto_update->isChecked();
+	conf.autocheck_updates = false;   // sprawdzanie aktualizacji wyłączone
 	conf.tracking_shortcut_enabled = check_enable_tracking_shortcut->isChecked();
 
 	if (conf.ip.length() == 0)
@@ -104,17 +136,9 @@ ConfigData ConfigWindow::get_inputs()
 
 void ConfigWindow::update_view_state(ConfigData conf)
 {
-	std::cout << conf.cam_gain << std::endl;
-	if (conf.cam_gain > 0 && conf.cam_exposure > 0)
-	{
-		gain_slider->setValue(conf.cam_gain);
-		exposure_slider->setValue(conf.cam_exposure);
-		gp_box_image_prefs->setChecked(true);
-	}
-	else
-	{
-		gp_box_image_prefs->setChecked(false);
-	}
+	// Sekcja "Custom brightness" jest ukryta - zawsze odznaczona.
+	gp_box_image_prefs->setChecked(false);
+
 	fps_selector->setValue(conf.video_fps);
 	width_selector->setValue(conf.video_width);
 	height_selector->setValue(conf.video_height);
@@ -128,7 +152,7 @@ void ConfigWindow::update_view_state(ConfigData conf)
 		cb_modelType->addItem(QString(s.data()));
 	cb_modelType->setCurrentIndex(conf.selected_model);
 
-	check_auto_update->setChecked(conf.autocheck_updates);
+	check_auto_update->setChecked(false);
 	check_enable_tracking_shortcut->setChecked(conf.tracking_shortcut_enabled);
 	check_stabilization_landmarks->setChecked(conf.use_landmark_stab);
 	distance_param->setText(QString::number(conf.prior_distance));
@@ -147,7 +171,7 @@ void ConfigWindow::update_view_state(ConfigData conf)
 		ip_field->setText("");
 		port_field->setText("");
 	}
-	
+
 }
 
 void ConfigWindow::set_enabled(bool enabled)
@@ -159,6 +183,6 @@ void ConfigWindow::show_message(const char* msg, MSG_SEVERITY severity){}
 
 void ConfigWindow::set_visible(bool visible)
 {
-	
-		
+
+
 };
