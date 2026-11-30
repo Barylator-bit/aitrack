@@ -96,6 +96,8 @@ jobs:
           Get-ChildItem Dependencies -Recurse -Include onnxruntime.dll,opencv_world*.dll,libusb*.dll |
             Where-Object { $_.FullName -match "x64|64|bin" -and $_.Name -notmatch "opencv_world.*d\.dll" } |
             ForEach-Object { Copy-Item $_.FullName $out -Force }
+          # ONNX Runtime z NuGet leży w Dependencies\onnxruntime\lib (filtr wyżej go pomija)
+          Copy-Item "Dependencies\onnxruntime\lib\onnxruntime.dll" $out -Force
 
           # DLL Qt
           & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-angle --no-compiler-runtime "$out\AITrack.exe"
