@@ -89,12 +89,9 @@ Presenter::Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, s
 		this->view->show_message("There was a problem initializing the tracker. Check the models folder and restart the program.", MSG_SEVERITY::CRITICAL);
 	}
 
-	if (state.autocheck_updates)
-	{
-		logger->info("Checking for updates");
-		update_chkr = std::make_unique<UpdateChecker>(std::string(AITRACK_VERSION), (IUpdateSub*)this);
-		update_chkr->get_latest_update(std::string("Barylator-bit/aitrack"));
-	}
+	// Sprawdzanie aktualizacji wyłączone w v1.0-alpha (kod UpdateChecker zostaje w projekcie,
+	// żeby łatwo go przywrócić).
+	state.autocheck_updates = false;
 
 	sync_ui_inputs();
 }
