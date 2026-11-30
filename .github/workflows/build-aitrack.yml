@@ -25,6 +25,22 @@ jobs:
       - name: MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      # CMake nie potrafił zmienić nazwy rozpakowanego folderu ONNX Runtime (CMakeLists.txt:30),
+      # więc przygotowujemy Dependencies/onnxruntime sami, zanim uruchomimy cmake.
+      - name: ONNX Runtime 1.4.0 (ręcznie)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force Dependencies | Out-Null
+          $zip = "$PWD\onnxruntime.zip"
+          Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v1.4.0/onnxruntime-win-x64-1.4.0.zip" -OutFile $zip
+          "Rozmiar zip: $((Get-Item $zip).Length) bajtów"
+          $tmp = "$PWD\onnx_tmp"
+          Expand-Archive $zip -DestinationPath $tmp -Force
+          Get-ChildItem $tmp | Select-Object Name
+          $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
+          Move-Item $src.FullName "$PWD\Dependencies\onnxruntime"
+          Get-ChildItem "$PWD\Dependencies\onnxruntime" -Recurse -Include onnxruntime.dll,onnxruntime.lib | Select-Object FullName
+
       # CMake tylko pobiera zależności do Dependencies/
       # (ONNX Runtime 1.4.0, OpenCV 4.6.0, libusb 1.0.23, PS3EYEDriver)
       - name: Pobranie zależności (cmake .)
