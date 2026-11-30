@@ -12,7 +12,7 @@ WindowMain::WindowMain(QWidget *parent)
 	ui.setupUi(this);
 	this->layout()->setSizeConstraint(QLayout::SetFixedSize);
 
-	this->setWindowTitle(QString("AITrack %1").arg(AITRACK_VERSION));
+	this->setWindowTitle(QString("AITracker %1").arg(AITRACK_VERSION));
 
 	this->conf_win = new ConfigWindow(this);
 	this->conf_win->hide();
@@ -26,11 +26,11 @@ WindowMain::WindowMain(QWidget *parent)
 	btn_config = findChild<QPushButton*>("btnConfig");
 
 	check_video_preview = findChild<QCheckBox*>("chkVideoPreview");
-	
+
 	connect(btn_track, SIGNAL(released()), this, SLOT(onTrackClick()));
 	connect(btn_config, SIGNAL(released()), this, SLOT(onConfigClick()));
 	connect(check_video_preview, SIGNAL(released()), this, SLOT(onSaveClick()));
-	
+
 	statusBar()->setSizeGripEnabled(false);
 }
 
@@ -158,7 +158,7 @@ void WindowMain::onSaveClick()
 {
 	// Merge with config from this window
 	ConfigData config = get_inputs();
-	
+
 	presenter->save_prefs(config);
 
 	std::cout << "Saved changes" << std::endl;
