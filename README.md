@@ -5,59 +5,66 @@
 [![Build status](https://ci.appveyor.com/api/projects/status/18wa4pqqsge9m0x3?svg=true)](https://ci.appveyor.com/project/AIRLegend/aitrack)
 
 
-## What is this?
+What it is
 
-AITrack is a 6-Degree of Freedom headtracker designed to work alongside [Opentrack](https://github.com/opentrack/opentrack) for its use in simulators/games. 
+AITrack detects your face in the webcam image, finds its key points (eyes, nose, face outline) with neural networks, and computes the position and rotation of your head. The result is sent to OpenTrack, which passes it on to games and simulators (DCS, MSFS, Elite Dangerous, ETS2 and many more).
 
-AITrack uses its own tracking pipeline (based on neural networks) to estimate the user's head position with respect to the webcam and then, streams it to Opentrack, which in turn, transmits it to your games.
+The original project has not been updated for years. This fork fixes bugs, adds diagnostics and refreshes the look.
 
-### Main features
+What's new in v1.0-alpha (compared to 0.7.1)
 
-* Hardware (IR LEDs, specific hardware...) free headtracking solution.
-* Good performance under poor light conditions.
-* Good detection with partial face occlusion (using glasses).
-* Reasonable low CPU percentage consumption.
-* Remote-running capability. You can use a second PC (for example, a laptop)to stream the tracking data to your main machine.
+Tracking
 
-## Installing and running
+One Euro filter instead of a simple moving average for "Landmark stabilization" — suppresses jitter more when your head is still, while adding less lag to fast movements.
+The pose solver (solvePnP) starts from the previous pose instead of fixed values — fewer jumps.
+Fixed face calibration ("Calibrate Face"): in the original it did not measure the user's face, and the result was not kept after a restart.
+Fixed selection of the face closest to the centre of the frame (when several people are in view).
+Safeguards against crashes when the face is at the edge of the frame or the camera returns an empty frame.
 
-1. Download and install [Visual C++ Redistributable x64](https://aka.ms/vs/16/release/vc_redist.x64.exe) in case you don't already have it.
-2. Download Opentrack from [Opentrack's releases page](https://github.com/opentrack/opentrack/releases)
-2. Download the most recent version of the tracker from the [releases page](https://github.com/AIRLegend/aitracker/releases) (.zip file) and extract its content.
-4. Run Opentrack and make sure to select Input = **UDP over network**, then, click "Start". Opentrack then will be for the data AITrack will send.
-5. Run `AITrack.exe` from AITrack and click "Start tracking". 
-6. Look around!
+Interface
 
-There is also a video tutorial version (in case you don't want to read):
+Dark theme (including a dark title bar on Windows 10/11).
+"Camera settings (Windows)" button — quick access to brightness, contrast and camera reset.
+Automatic update checks removed.
 
-[<img src="http://i3.ytimg.com/vi/1B2dlzTlpus/hqdefault.jpg" width="50%">](https://www.youtube.com/watch?v=1B2dlzTlpus&feature=youtu.be)
+Under the hood
 
+Ships its own, correct onnxruntime.dll (previously the program could silently pick up the system copy bundled with Windows).
+Smaller package (unused Qt graphics libraries removed).
+Per-frame timing split into camera wait and computation (see Diagnostics).
+Automated builds with GitHub Actions.
+Requirements
+Windows 10 or 11, 64-bit
+A webcam (built-in or USB)
+OpenTrack
+Microsoft Visual C++ Redistributable (x64) — already installed on most gaming PCs
+Download
 
-### But... I don't have a webcam :(
+Ready-to-run packages are under Actions → latest successful "Build AITrack (Windows)" run → Artifacts:
 
-No problem. This program supports [Droid Cam](https://www.dev47apps.com/), so you're able to use your smartphone as a camera.
+Artifact	Contents	When to download
+AITrack-windows-x64	full program (exe, libraries, models)	first install
+AITrack-tylko-exe	AITrack.exe only (< 1 MB)	updates — replace the exe in your existing folder
 
-### My webcam is too old
+Extract to any folder and run AITrack.exe. No installation needed.
 
-Don't worry. AITrack supports low resolutions pretty well. Anything achieving at least 30fps and 480p will do the job fine.
+Quick start with OpenTrack
+In OpenTrack, set Input: UDP over network (port 4242) and press Start.
+In AITrack, open Configuration:
+choose your camera, resolution (e.g. 640×480) and FPS,
+enter your distance from the camera in metres (Distance) and the camera's field of view (Camera FOV),
+pick a model (Fast is a good starting point),
+click Apply.
+Sit straight, look at the camera and click Calibrate Face.
+Click Start tracking.
+Response curves and smoothing are set in OpenTrack.
 
----
+Ctrl+T shortcut — with Start/Stop Tracking shortcut enabled, it starts and stops tracking even while AITrack is in the background (e.g. during a game).
 
-**IMPORTANT:**
-In case you want to know more, please, head to the [project's wiki](https://github.com/AIRLegend/aitrack/wiki) to find guides about usage. If you can't find there what you're looking for, feel free to post your question on the [issues page](https://github.com/AIRLegend/aitracker/issues).
-
-## Showoff videos
-Check out this [wiki page](https://github.com/AIRLegend/aitrack/wiki/Videos) to see how it behaves.
-
-## Bugs and Contributing
-
-If you encounter any bug/problem or you have some idea, post it on the [issues page](https://github.com/AIRLegend/aitracker/issues) to find help or further discussion. If you decide to fix something or implement a request, feel free to fork this repo, develop your new feature in a separate branch and then, make a PR to review it, here is the [guide to developers](Doc/DEVELOP.md) (also available in the wiki). 
-
-Besides, there is a Discord server you can join to be aware of the news of the project, report problems or request features!
-
-<a href="https://discord.gg/3XHY4xSDGv"><img src="https://image.flaticon.com/icons/svg/2111/2111370.svg" width="30px"/></a> Join the server!
-
-
+Tips
+Smoothness depends mostly on the camera. AITrack processes a frame in about 15 ms, but many built-in laptop webcams deliver only around 10 frames per second, especially in poor light. Good lighting on your face or an external 30–60 FPS webcam helps more than any program setting.
+Image too dark or looks odd? Click Camera settings (Windows) and reset the camera settings there.
+Keep your whole head in the frame — a cropped top of the head can break tracking.
 Thank you!
 
 ## Acknowledgements
