@@ -1,0 +1,119 @@
+<p align="center">
+  <img src="Images/banner.png" alt="AITracker 2.0 — webcam head tracking for OpenTrack">
+</p>
+
+<p align="center">
+  Head tracking with an ordinary webcam — no markers, no extra hardware.<br>
+  An actively maintained fork of <a href="https://github.com/AIRLegend/aitrack">AIRLegend/aitrack</a> (v0.7.1).
+</p>
+
+---
+
+## What it is
+
+AITracker 2.0 detects your face in the webcam image, finds its key points (eyes, nose, face outline) with neural networks, and computes the position and rotation of your head. The result is sent to **[OpenTrack](https://github.com/opentrack/opentrack)**, which passes it on to games and simulators (DCS, MSFS, Elite Dangerous, ETS2 and many more).
+
+The original project has not been updated for years. This fork fixes bugs, adds diagnostics and refreshes the look.
+
+## What's new in v2.0-alpha (compared to the original AITrack 0.7.1)
+
+**Tracking**
+- **One Euro filter** instead of a simple moving average for "Landmark stabilization" — suppresses jitter more when your head is still, while adding less lag to fast movements.
+- The pose solver (solvePnP) starts from the previous pose instead of fixed values — fewer jumps.
+- **Fixed face calibration** ("Calibrate Face"): in the original it did not measure the user's face, and the result was not kept after a restart.
+- Fixed selection of the face closest to the centre of the frame (when several people are in view).
+- Safeguards against crashes when the face is at the edge of the frame or the camera returns an empty frame.
+
+**Interface**
+- **Dark theme** (including a dark title bar on Windows 10/11).
+- **"Camera settings (Windows)"** button — quick access to brightness, contrast and camera reset.
+- Automatic update checks removed.
+
+**Under the hood**
+- Ships its own, correct `onnxruntime.dll` (previously the program could silently pick up the system copy bundled with Windows).
+- Smaller package (unused Qt graphics libraries removed).
+- Per-frame timing split into camera wait and computation (see *Diagnostics*).
+- Automated builds with GitHub Actions.
+
+## Requirements
+
+- Windows 10 or 11, 64-bit
+- A webcam (built-in or USB)
+- [OpenTrack](https://github.com/opentrack/opentrack/releases)
+- [Microsoft Visual C++ Redistributable (x64)](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) — already installed on most gaming PCs
+
+## Download
+
+Ready-to-run packages are under **[Actions](../../actions)** → latest successful "Build AITrack (Windows)" run → **Artifacts**:
+
+| Artifact | Contents | When to download |
+|---|---|---|
+| `AITrack-windows-x64` | full program (exe, libraries, models) | first install |
+| `AITrack-tylko-exe` | `AITrack.exe` only (< 1 MB) | updates — replace the exe in your existing folder |
+
+Extract to any folder and run `AITrack.exe`. No installation needed.
+
+## Quick start with OpenTrack
+
+1. In **OpenTrack**, set **Input: UDP over network** (port **4242**) and press **Start**.
+2. In **AITracker**, open **Configuration**:
+   - choose your camera, resolution (e.g. 640×480) and FPS,
+   - enter your distance from the camera in metres (*Distance*) and the camera's field of view (*Camera FOV*),
+   - pick a model (*Fast* is a good starting point),
+   - click **Apply**.
+3. Sit straight, look at the camera and click **Calibrate Face**.
+4. Click **Start tracking**.
+5. Response curves and smoothing are set in OpenTrack.
+
+**Ctrl+T shortcut** — with *Start/Stop Tracking shortcut* enabled, it starts and stops tracking even while AITracker is in the background (e.g. during a game).
+
+## Tips
+
+- **Smoothness depends mostly on the camera.** AITracker processes a frame in about 15 ms, but many built-in laptop webcams deliver only around 10 frames per second, especially in poor light. Good lighting on your face or an external 30–60 FPS webcam helps more than any program setting.
+- **Image too dark or looks odd?** Click *Camera settings (Windows)* and reset the camera settings there.
+- Keep your whole head in the frame — a cropped top of the head can break tracking.
+
+## Diagnostics
+
+Run AITracker from a command prompt and save its output to a file:
+
+```
+AITrack.exe > timings.txt
+```
+
+Every frame produces a line like:
+
+```
+Iteration took: 95 ms  (camera: 80 ms, tracking: 14 ms, other: 1 ms, face: yes)
+```
+
+- `camera` — waiting for the frame from the camera,
+- `tracking` — face detection, landmarks and pose calculation,
+- `other` — preview and sending data to OpenTrack.
+
+The `[Camera]` lines at the start show how the camera was opened (backend, resolution, pixel format, FPS).
+
+For experiments, a different camera access method can be chosen with the `AITRACK_CAM` environment variable (`dshow` — default, `mjpg`, `msmf`, `msmf_mjpg`):
+
+```
+set AITRACK_CAM=msmf
+AITrack.exe > timings.txt
+```
+
+## Building from source
+
+The project is built automatically by GitHub Actions (`.github/workflows/build-aitrack.yml`): **Actions** → **Build AITrack (Windows)** → **Run workflow**.
+
+Locally: Visual Studio 2022 (MSVC v143), Qt 5.15.2 (msvc2019_64) with Qt Visual Studio Tools, run `cmake .` to download dependencies (OpenCV 4.6.0, libusb, PS3EYEDriver; ONNX Runtime 1.4.0 comes from NuGet), then build `Camera.sln` in *Release x64*. The exact steps are in the workflow file.
+
+## Known limitations
+
+- **Alpha** version — the tracking changes are still being tested.
+- Manual brightness/exposure control from inside AITracker has been disabled (camera drivers remembered bad values); use the Windows camera settings instead.
+- Windows only.
+
+## Credits and license
+
+AITracker 2.0 is based on the original AITrack by **[AIRLegend](https://github.com/AIRLegend/aitrack)** and contributors. The neural network models come from the original project.
+
+Licensed under the **MIT** license — see [LICENSE](LICENSE). Third-party licenses are in the [LICENSES](LICENSES) folder.
