@@ -1,0 +1,89 @@
+name: Build AITrack (Windows)
+
+# Uruchamiane ręcznie: zakładka Actions -> "Build AITrack (Windows)" -> Run workflow
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout (z submodułami)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Qt 5.15.2 (MSVC 2019 x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win64_msvc2019_64'
+          cache: true
+
+      - name: MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      # CMake tylko pobiera zależności do Dependencies/
+      # (ONNX Runtime 1.4.0, OpenCV 4.6.0, libusb 1.0.23, PS3EYEDriver)
+      - name: Pobranie zależności (cmake .)
+        shell: pwsh
+        run: |
+          cmake .
+          Get-ChildItem Dependencies -Depth 1 | Select-Object FullName
+
+      # NAJBARDZIEJ RYZYKOWNY KROK: projekt Client.vcxproj używa rozszerzenia
+      # "Qt Visual Studio Tools" (QtMsBuild). Na runnerze go nie ma, więc próbujemy je doinstalować.
+      # Jeśli ten krok lub build się wywali, wklej mi log - to jest miejsce do poprawek.
+      - name: Qt Visual Studio Tools (próba instalacji)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $url = "https://marketplace.visualstudio.com/_apis/public/gallery/publishers/TheQtCompany/vsextensions/QtVisualStudioTools2022/latest/vspackage"
+          Invoke-WebRequest -Uri $url -OutFile qtvstools.vsix
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\resources\app\ServiceHub\Services\Microsoft.VisualStudio.Setup.Service\VSIXInstaller.exe"
+          & $installer /quiet /admin qtvstools.vsix
+          Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022" -Recurse -Filter "qt.props" -ErrorAction SilentlyContinue | Select-Object FullName
+
+      - name: Build (Release x64)
+        shell: pwsh
+        env:
+          QTDIR: ${{ env.QT_ROOT_DIR }}
+        run: |
+          msbuild Camera.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:QtInstall="$env:QT_ROOT_DIR" /v:minimal
+
+      - name: Pakowanie (exe + modele + DLL + windeployqt)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter "AITrack.exe" |
+                 Where-Object { $_.FullName -notmatch "Dependencies" } | Select-Object -First 1
+          if (-not $exe) { throw "Nie znaleziono AITrack.exe - sprawdz log builda" }
+          Write-Host "Znaleziono: $($exe.FullName)"
+
+          $out = "dist\AITrack"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item $exe.FullName $out
+
+          # modele .onnx (katalog models/ obok exe)
+          $models = Get-ChildItem -Recurse -Directory -Filter "models" |
+                    Where-Object { $_.FullName -notmatch "Dependencies" -and (Get-ChildItem $_.FullName -Filter *.onnx -ErrorAction SilentlyContinue) } |
+                    Select-Object -First 1
+          if (-not $models) { throw "Nie znaleziono katalogu models z plikami .onnx" }
+          Copy-Item $models.FullName "$out\models" -Recurse
+
+          # DLL zależności
+          Get-ChildItem Dependencies -Recurse -Include onnxruntime.dll,opencv_world*.dll,libusb*.dll |
+            Where-Object { $_.FullName -match "x64|64|bin" -and $_.Name -notmatch "opencv_world.*d\.dll" } |
+            ForEach-Object { Copy-Item $_.FullName $out -Force }
+
+          # DLL Qt
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations "$out\AITrack.exe"
+
+          Get-ChildItem $out | Select-Object Name, Length
+
+      - name: Upload artefaktu
+        uses: actions/upload-artifact@v4
+        with:
+          name: AITrack-windows-x64
+          path: dist/AITrack
