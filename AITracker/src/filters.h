@@ -2,10 +2,10 @@
 
 
 class IFilter
-virtual ~IFilter() {}
 
 {
 public:
+	virtual ~IFilter() {}
 	virtual void filter(float* in_array, float* out_array)=0;
 };
 
