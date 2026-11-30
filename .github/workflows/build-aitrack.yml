@@ -25,29 +25,33 @@ jobs:
       - name: MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      # CMake nie potrafił zmienić nazwy rozpakowanego folderu ONNX Runtime (CMakeLists.txt:30),
-      # więc przygotowujemy Dependencies/onnxruntime sami, zanim uruchomimy cmake.
-      - name: ONNX Runtime 1.4.0 (ręcznie)
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force Dependencies | Out-Null
-          $zip = "$PWD\onnxruntime.zip"
-          Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v1.4.0/onnxruntime-win-x64-1.4.0.zip" -OutFile $zip
-          "Rozmiar zip: $((Get-Item $zip).Length) bajtów"
-          $tmp = "$PWD\onnx_tmp"
-          Expand-Archive $zip -DestinationPath $tmp -Force
-          Get-ChildItem $tmp | Select-Object Name
-          $src = Get-ChildItem $tmp -Directory | Select-Object -First 1
-          Move-Item $src.FullName "$PWD\Dependencies\onnxruntime"
-          Get-ChildItem "$PWD\Dependencies\onnxruntime" -Recurse -Include onnxruntime.dll,onnxruntime.lib | Select-Object FullName
-
       # CMake tylko pobiera zależności do Dependencies/
       # (ONNX Runtime 1.4.0, OpenCV 4.6.0, libusb 1.0.23, PS3EYEDriver)
+      # Pobieranie ONNX Runtime przez CMake zwraca 404 (plik .zip z release v1.4.0 jest już niedostępny),
+      # więc ten krok może się "wywalić" na linii z onnxruntime - ignorujemy to i uzupełniamy ręcznie niżej.
       - name: Pobranie zależności (cmake .)
         shell: pwsh
+        continue-on-error: true
         run: |
           cmake .
           Get-ChildItem Dependencies -Depth 1 | Select-Object FullName
+
+      # ONNX Runtime 1.4.0 z NuGet (pakiet Microsoft.ML.OnnxRuntime zawiera nagłówki, .lib i .dll)
+      - name: ONNX Runtime 1.4.0 (z NuGet)
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force Dependencies\onnxruntime -ErrorAction SilentlyContinue
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.4.0" -OutFile onnx.zip
+          "Rozmiar: $((Get-Item onnx.zip).Length) bajtów"
+          Expand-Archive onnx.zip -DestinationPath onnx_tmp -Force
+          Get-ChildItem onnx_tmp -Recurse -Include *.h,onnxruntime.dll,onnxruntime.lib | Select-Object FullName
+          $dst = "Dependencies\onnxruntime"
+          New-Item -ItemType Directory -Force "$dst\include","$dst\lib" | Out-Null
+          $inc = Get-ChildItem onnx_tmp -Recurse -Directory -Filter include | Where-Object { $_.FullName -match "native" } | Select-Object -First 1
+          Copy-Item "$($inc.FullName)\*" "$dst\include" -Recurse
+          $native = Get-ChildItem onnx_tmp -Recurse -Directory | Where-Object { $_.FullName -match "win-x64" -and $_.Name -eq "native" } | Select-Object -First 1
+          Copy-Item "$($native.FullName)\onnxruntime.*" "$dst\lib"
+          Get-ChildItem $dst -Recurse | Select-Object FullName
 
       # NAJBARDZIEJ RYZYKOWNY KROK: projekt Client.vcxproj używa rozszerzenia
       # "Qt Visual Studio Tools" (QtMsBuild). Na runnerze go nie ma, więc próbujemy je doinstalować.
