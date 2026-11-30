@@ -1,3 +1,3 @@
 #pragma once
 
-#define AITRACK_VERSION "v1.0-alpha"
+#define AITRACK_VERSION "v2.0-alpha"
