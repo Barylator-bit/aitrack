@@ -5,6 +5,7 @@
 #include <QMessageBox>
 #include <QLineEdit>
 #include <QCheckBox>
+#include <QShowEvent>
 
 #include "ui_ConfigWindow.h"
 #include "i_view.h"
@@ -32,6 +33,10 @@ public:
 	void set_visible(bool visible);
 	void paint_video_frame(cv::Mat& img) {};
 
+protected:
+	// Przy każdym otwarciu okna pola pokazują ostatnio zapisane ustawienia,
+	// więc zmiany porzucone przez zamknięcie okna (X) nie zostają w polach.
+	void showEvent(QShowEvent* event) override;
 
 private:
 	Ui::ConfigWindow ui;
@@ -41,6 +46,10 @@ private:
 	HeadCalibrationWindow calibration_window;
 
 	IRootView *parentView;
+
+	// Ostatnio zapisane ustawienia (z update_view_state)
+	ConfigData saved_conf;
+	bool has_saved_conf = false;
 
 	QPushButton *btn_apply, *btn_calibrate;
 	QComboBox *input_camera, *cb_modelType;
@@ -53,7 +62,7 @@ private:
 	QSpinBox *width_selector, *height_selector, *fps_selector;
 	QSlider *gain_slider, *exposure_slider;
 
-	
+
 
 private slots:
 	void onApplyClick();
