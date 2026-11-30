@@ -67,7 +67,4 @@ Image too dark or looks odd? Click Camera settings (Windows) and reset the camer
 Keep your whole head in the frame — a cropped top of the head can break tracking.
 Thank you!
 
-## Acknowledgements
 
-- [inspirit](https://github.com/inspirit), for the PS3 C++ camera library which I used during development.
-- [emilianavt](https://github.com/emilianavt/), for porting the original Pytorch pretrained landmark model to ONNX format.
