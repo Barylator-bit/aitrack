@@ -39,9 +39,11 @@ PositionSolver::PositionSolver(
     //);
 
 
+    // Kolumna 0 modelu 3D = szerokość twarzy, kolumna 1 = wysokość.
+    // x_scale (zapisywane w prefs.ini jako head_scale_x po kalibracji) skaluje szerokość.
     head3dScale = (cv::Mat_<double>(3, 3) <<
-        y_scale, 0.0, 0,        // pitch is rv[0], pitch involves y-axis
-        0.0, x_scale, 0,        // yaw is rv[1], yaw involves x-axis
+        x_scale, 0.0, 0,        // szerokość twarzy (kolumna 0 modelu)
+        0.0, y_scale, 0,        // wysokość twarzy (kolumna 1 modelu)
         0.0, 0.0, z_scale
         );
 
@@ -320,9 +322,11 @@ void PositionSolver::calibrate_head_scale(FaceData& face_data)
     head3dScale.at<double>(0, 0) *= k;
 }
 
+// Skala szerokości twarzy - ta sama wartość, którą zmienia kalibracja
+// i którą konstruktor przyjmuje jako x_scale, więc kalibracja przetrwa restart.
 double PositionSolver::get_x_scale()
 {
-    return head3dScale.at<double>(1, 1);
+    return head3dScale.at<double>(0, 0);
 }
 
 // ŁATKA 2: wiersze modelu wyszukiwane po numerze punktu twarzy,
@@ -461,10 +465,10 @@ SimplePositionSolver::SimplePositionSolver(int im_width, int im_height, float pr
         0., -0.343742581679188, -0.113925986025684
         );
 
-    // This 3d model is "inverted", so we need to also invert scales
+    // Kolumna 0 modelu 3D = szerokość twarzy, kolumna 1 = wysokość (jak w klasie bazowej).
     head3dScale = (cv::Mat_<double>(3, 3) <<
-        y_scale, 0.0, 0,        // pitch is rv[0], pitch involves y-axis
-        0.0, x_scale, 0,        // yaw is rv[1], yaw involves x-axis
+        x_scale, 0.0, 0,        // szerokość twarzy (kolumna 0 modelu)
+        0.0, y_scale, 0,        // wysokość twarzy (kolumna 1 modelu)
         0.0, 0.0, z_scale
         );
 
