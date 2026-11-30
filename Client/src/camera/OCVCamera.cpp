@@ -67,10 +67,18 @@ bool OCVCamera::is_camera_available()
 	available = cap.isOpened();
 	if (available)
 	{
+		// Media Foundation często zwraca kilka pustych klatek zaraz po otwarciu,
+		// więc próbujemy kilka razy zanim uznamy kamerę za niedostępną.
 		cv::Mat frame;
-		cap.read(frame);
+		for (int i = 0; i < 15 && frame.empty(); i++)
+			cap.read(frame);
 		if (frame.empty())
+		{
+			std::cout << "[Camera] Backend " << (CV_BACKEND == cv::CAP_MSMF ? "MSMF" : "DSHOW")
+				<< " opened, but returned no frames" << std::endl;
+			cap.release();
 			return false;
+		}
 
 		cam_native_width = (int)cap.get(cv::CAP_PROP_FRAME_WIDTH);
 		cam_native_height = (int)cap.get(cv::CAP_PROP_FRAME_HEIGHT);
