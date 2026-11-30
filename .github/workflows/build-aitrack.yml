@@ -109,3 +109,11 @@ jobs:
         with:
           name: AITrack-windows-x64
           path: dist/AITrack
+
+      # Mały artefakt z samym AITrack.exe (ok. 0.7 MB) - gdy zmienia się tylko kod programu,
+      # wystarczy pobrać ten i podmienić AITrack.exe w istniejącym folderze.
+      - name: Upload samego exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: AITrack-tylko-exe
+          path: dist/AITrack/AITrack.exe
