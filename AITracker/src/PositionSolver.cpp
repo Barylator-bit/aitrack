@@ -1,4 +1,5 @@
 #include "PositionSolver.h"
+#include <cmath>
 
 #define USE_FOV  // Use FOV correction for the camera matrix.
 
@@ -191,18 +192,60 @@ void PositionSolver::solve_rotation(FaceData* face_data)
         }
     }
 
-    cv::Mat rvec(rv, true), tvec(tv, true);
+    cv::Mat rvec, tvec;
 
+    // Uruchamia solvePnP, startując od podanej pozy.
+    auto run_pnp = [&](const cv::Vec3d& guess_r, const cv::Vec3d& guess_t, bool use_guess)
+    {
+        rvec = cv::Mat(guess_r, true);
+        tvec = cv::Mat(guess_t, true);
+        solvePnP(mat3dcontour,
+            landmark_points_buffer,
+            this->camera_matrix,
+            this->camera_distortion,
+            rvec,
+            tvec,
+            use_guess, //extrinsic guess
+            cv::SOLVEPNP_ITERATIVE
+        );
+    };
 
-   solvePnP(mat3dcontour,
-        landmark_points_buffer,
-        this->camera_matrix,
-        this->camera_distortion,
-        rvec,
-        tvec,
-        !this->complex, //extrinsic guess
-        cv::SOLVEPNP_ITERATIVE
-    );
+    auto solution_is_finite = [&]()
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            if (!std::isfinite(rvec.at<double>(i, 0)) || !std::isfinite(tvec.at<double>(i, 0)))
+                return false;
+        }
+        return true;
+    };
+
+    // rv/tv przechowują teraz ostatnie poprawne rozwiązanie
+    // (przed pierwszą klatką są to stałe początkowe, jak w oryginale).
+    const bool use_guess = !this->complex;
+    run_pnp(rv, tv, use_guess);
+
+    if (use_guess)
+    {
+        // Rozwiązanie po drugiej stronie osi Z niż poprzednie = przeskok na lustrzane minimum.
+        const bool same_side = (tvec.at<double>(2, 0) * tv[2]) > 0.0;
+        if (!solution_is_finite() || !same_side)
+        {
+            // Fallback: dokładnie to, co robił oryginalny kod.
+            const cv::Vec3d prior_rv(this->prior_pitch, this->prior_yaw, -1.57);
+            const cv::Vec3d prior_tv(0.0, 0.0, this->prior_distance);
+            run_pnp(prior_rv, prior_tv, true);
+        }
+    }
+
+    // Zapamiętaj SUROWE rozwiązanie (wektor rotacji + translacja) jako punkt startowy
+    // następnej klatki. Musi to być PRZED get_euler(), bo ta funkcja nadpisuje rvec
+    // kątami Eulera w stopniach.
+    if (solution_is_finite())
+    {
+        rv = cv::Vec3d(rvec.at<double>(0, 0), rvec.at<double>(1, 0), rvec.at<double>(2, 0));
+        tv = cv::Vec3d(tvec.at<double>(0, 0), tvec.at<double>(1, 0), tvec.at<double>(2, 0));
+    }
 
     get_euler(rvec, tvec);
 
@@ -241,22 +284,37 @@ void PositionSolver::set_prior_distance(float new_distance)
 }
 
 void PositionSolver::calibrate_head_scale(FaceData& face_data)
+
 {
-    std::tuple<double, double> face_dims = get_3dhead_dims();
-    double width = std::get<0>(face_dims);
-    double height = std::get<1>(face_dims);
+    // Proporcje twarzy na obrazie (poziomo: punkty 0-16, pionowo: 27-8)
+    std::tuple<double, double> face_dims = get_2dhead_dims(face_data);
+    const double face_width  = std::get<0>(face_dims);
+    const double face_height = std::get<1>(face_dims);
 
-    double real_ratio = width / height;
-
+    // Proporcje aktualnego (już przeskalowanego) modelu 3D
     std::tuple<double, double> model_dims = get_3dhead_dims();
-    double model_width = std::get<0>(model_dims);
-    double model_height = std::get<1>(model_dims);
+    const double model_width  = std::get<0>(model_dims);
+    const double model_height = std::get<1>(model_dims);
 
-    double model_ratio = model_width / model_height;
+    // Brak sensownych danych (np. twarz niewykryta) - nic nie zmieniamy.
+    if (!(face_width > 1.0) || !(face_height > 1.0) || !(model_width > 0.0) || !(model_height > 0.0))
+        return;
 
-    double scale = (model_height * real_ratio) / height;
+    const double face_ratio  = face_width / face_height;
+    const double model_ratio = model_width / model_height;
 
-    head3dScale.at<double>(0, 0) = scale;
+    double k = face_ratio / model_ratio;   // o ile poszerzyć/zwęzić model
+    if (!std::isfinite(k))
+        return;
+
+    // Zabezpieczenie przed skrajnymi wartościami (zła klatka, odwrócona głowa itp.)
+    if (k < 0.7) k = 0.7;
+    if (k > 1.4) k = 1.4;
+
+    for (int r = 0; r < mat3dcontour.rows; r++)
+        mat3dcontour.at<double>(r, 0) *= k;
+
+    head3dScale.at<double>(0, 0) *= k;
 }
 
 double PositionSolver::get_x_scale()
@@ -266,9 +324,30 @@ double PositionSolver::get_x_scale()
 
 std::tuple<double, double> PositionSolver::get_3dhead_dims()
 {
-    // indices of the matrix rows, not actual points!
-    double model_width = abs(mat3dcontour.at<double>(0, 0) - mat3dcontour.at<double>(8, 0));   // 0 - 16
-    double model_height = abs(mat3dcontour.at<double>(9, 1) - mat3dcontour.at<double>(4, 1));  // 27 -8
+   {
+    auto row_of = [this](int landmark_id) -> int
+    {
+        for (int r = 0; r < (int)contour_indices.size(); r++)
+        {
+            if (contour_indices[r] == landmark_id)
+                return r;
+        }
+        return -1;
+    };
+
+    const int r_jaw  = row_of(0);   // skraj żuchwy
+    const int r_nose = row_of(27);  // nasada nosa
+    const int r_chin = row_of(8);   // broda
+
+    if (r_jaw < 0 || r_nose < 0 || r_chin < 0)
+        return std::tuple<double, double>(1.0, 1.0);
+
+    // Modele 3D są symetryczne względem osi x = 0, więc szerokość to 2 * |x| punktu 0
+    // (pierwsza kolumna modelu = poziomy wymiar twarzy).
+    double model_width = 2.0 * std::fabs(mat3dcontour.at<double>(r_jaw, 0));
+    // Wysokość: nasada nosa (27) -> broda (8), druga kolumna modelu.
+    double model_height = std::fabs(mat3dcontour.at<double>(r_nose, 1) - mat3dcontour.at<double>(r_chin, 1));
+
     return std::tuple<double, double>(model_width, model_height);
 }
 
