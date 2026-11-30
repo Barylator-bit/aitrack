@@ -49,12 +49,12 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 	gp_box_image_prefs->hide();
 
 	// 2) Przycisk otwierający ustawienia kamer w Windows (jasność, kontrast, reset itd.)
-	QPushButton* btn_cam_settings = new QPushButton(QString::fromUtf8("Ustawienia kamery (Windows)"), gp_box_camera_prefs);
+	QPushButton* btn_cam_settings = new QPushButton(QString("Camera settings (Windows)"), gp_box_camera_prefs);
 	btn_cam_settings->setGeometry(20, 150, 151, 30);
 	// (teksty w interfejsie bez polskich znaków, żeby kompilator nie zepsuł kodowania)
 	btn_cam_settings->setToolTip(QString(
-		"Otwiera Ustawienia Windows > Kamery: jasnosc, kontrast, "
-		"reset ustawien kamery (np. gdy obraz jest za ciemny)."));
+		"Opens Windows Settings > Cameras: brightness, contrast "
+		"and camera reset (e.g. when the image is too dark)."));
 	connect(btn_cam_settings, &QPushButton::released, this, []() {
 		QDesktopServices::openUrl(QUrl("ms-settings:camera"));
 	});
