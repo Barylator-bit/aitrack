@@ -1,5 +1,9 @@
 #include "OCVCamera.h"
 
+#include <cmath>
+#include <cstring>
+#include <iostream>
+
 
 OCVCamera::OCVCamera(int width, int height, int fps, int index) :
 	Camera(width, height, fps),
@@ -23,11 +27,13 @@ OCVCamera::OCVCamera(int width, int height, int fps, int index) :
 		this->width = cam_native_width;
 		this->height = cam_native_height;
 	}
-	
+
 	if (fps < 30)
 		this->fps = cam_native_fps;
 
-	exposure, gain = -1;
+	// (w oryginale było "exposure, gain = -1;", co ustawiało tylko gain)
+	exposure = -1;
+	gain = -1;
 }
 
 OCVCamera::~OCVCamera()
@@ -70,6 +76,31 @@ void OCVCamera::start_camera()
 	cap.set(cv::CAP_PROP_FRAME_WIDTH, this->width);
 	cap.set(cv::CAP_PROP_FRAME_HEIGHT, this->height);
 	cap.set(cv::CAP_PROP_FPS, this->fps);
+
+	// Ekspozycja:
+	//  exposure < 0  -> "Custom brightness" odznaczone -> automatyczna ekspozycja
+	//  exposure >= 0 -> wartość suwaka Exposure (0..254) -> ręczna ekspozycja
+	// Suwak mapujemy na skalę DirectShow (log2 sekund): -11 (ok. 0.5 ms) .. -3 (125 ms).
+	// Domyślna pozycja suwaka (144) daje -6, czyli ok. 15.6 ms - mieści się w 30 kl/s.
+	if (exposure >= 0)
+	{
+		int dshow_exposure = -11 + (int)std::lround(exposure * 8.0 / 254.0);
+		cap.set(cv::CAP_PROP_AUTO_EXPOSURE, 0);
+		bool ok = cap.set(cv::CAP_PROP_EXPOSURE, dshow_exposure);
+		std::cout << "[Camera] Manual exposure requested: slider=" << (int)exposure
+			<< " -> " << dshow_exposure << (ok ? " (accepted)" : " (REJECTED by driver)") << std::endl;
+	}
+	else
+	{
+		cap.set(cv::CAP_PROP_AUTO_EXPOSURE, 1);
+		std::cout << "[Camera] Auto exposure" << std::endl;
+	}
+
+	std::cout << "[Camera] Backend: " << cap.getBackendName()
+		<< "  size: " << cap.get(cv::CAP_PROP_FRAME_WIDTH) << "x" << cap.get(cv::CAP_PROP_FRAME_HEIGHT)
+		<< "  fps (reported): " << cap.get(cv::CAP_PROP_FPS)
+		<< "  exposure (reported): " << cap.get(cv::CAP_PROP_EXPOSURE)
+		<< std::endl;
 }
 
 void OCVCamera::stop_camera()
@@ -81,10 +112,23 @@ void OCVCamera::get_frame(uint8_t* buffer)
 {
 	cv::Mat frame;
 	cap.read(frame);
-	cv::flip(frame, frame, 1);
-	for (int i = 0; i < frame.cols * frame.rows * 3; i++)
-		buffer[i] = frame.data[i];
 
+	// Pusta klatka (np. chwilowy błąd sterownika) - zostawiamy poprzednią zawartość bufora.
+	if (frame.empty())
+		return;
+
+	// Jeśli sterownik zignorował żądaną rozdzielczość, dopasuj klatkę do rozmiaru bufora,
+	// zamiast pisać poza nim.
+	if (frame.cols != this->width || frame.rows != this->height)
+		cv::resize(frame, frame, cv::Size(this->width, this->height));
+
+	cv::flip(frame, frame, 1);
+
+	if (frame.isContinuous())
+		std::memcpy(buffer, frame.data, (size_t)frame.cols * frame.rows * 3);
+	else
+		for (int r = 0; r < frame.rows; r++)
+			std::memcpy(buffer + (size_t)r * frame.cols * 3, frame.ptr(r), (size_t)frame.cols * 3);
 }
 
 void OCVCamera::set_settings(CameraSettings& settings)
@@ -93,11 +137,9 @@ void OCVCamera::set_settings(CameraSettings& settings)
 	this->height = settings.height > 0 ? settings.height : this->cam_native_height;
 	this->fps = settings.fps >= 30 ? settings.fps : this->cam_native_fps;
 
-	// Disabled for the moment because of the different ranges in generic cameras.
-	//exposure = settings.exposure < 0 ? -1.0F : (float)settings.exposure/255;
-	//gain = settings.gain < 0 ? -1.0F : (float)settings.gain / 64;
-	//cap.set(cv::CAP_PROP_EXPOSURE, exposure);
-	//cap.set(cv::CAP_PROP_GAIN, gain);
+	// Ekspozycja z GUI (suwak 0..254, albo -1 gdy "Custom brightness" odznaczone).
+	// Stosowana w start_camera(). Gain na razie pomijamy (różne zakresy w różnych kamerach).
+	this->exposure = (float)settings.exposure;
 }
 
 CameraSettings OCVCamera::get_settings()
