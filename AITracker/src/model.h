@@ -7,6 +7,7 @@
 #include "imageprocessor.h"
 #include "PositionSolver.h"
 #include "filters.h"
+#include "oneeuro.h"
 
 /**
 * Struct for storing and passing around model config and other stuff
@@ -55,6 +56,7 @@ protected:
 	std::vector<const char*> landmarks_output_node_names;
 
 	cv::Ptr<cv::FaceDetectorYN> face_detector;
+	std::unique_ptr<OneEuroFilter> landmark_filter;
 
 	size_t tensor_input_size;
 	int64_t tensor_input_dims[4] = { 1, 3, 224, 224 };
