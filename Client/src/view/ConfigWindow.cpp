@@ -50,7 +50,7 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 
 	// 2) Przycisk otwierający ustawienia kamer w Windows (jasność, kontrast, reset itd.)
 	QPushButton* btn_cam_settings = new QPushButton(QString("Camera settings (Windows)"), gp_box_camera_prefs);
-	btn_cam_settings->setGeometry(20, 150, 151, 30);
+	btn_cam_settings->setGeometry(15, 172, 200, 30);
 	// (teksty w interfejsie bez polskich znaków, żeby kompilator nie zepsuł kodowania)
 	btn_cam_settings->setToolTip(QString(
 		"Opens Windows Settings > Cameras: brightness, contrast "
@@ -75,8 +75,19 @@ ConfigWindow::~ConfigWindow()
 {}
 
 
+// Apply: zapisuje ustawienia i zamyka okno.
+// Zamknięcie krzyżykiem (X) nic nie zapisuje - przy następnym otwarciu
+// pola wracają do ostatnio zapisanych wartości (showEvent).
 void ConfigWindow::onApplyClick() {
 	parentView->notify((IView*)this);
+	this->close();
+}
+
+void ConfigWindow::showEvent(QShowEvent* event)
+{
+	if (has_saved_conf)
+		update_view_state(saved_conf);
+	QWidget::showEvent(event);
 }
 
 void ConfigWindow::onCalibrateClick() {
@@ -136,6 +147,9 @@ ConfigData ConfigWindow::get_inputs()
 
 void ConfigWindow::update_view_state(ConfigData conf)
 {
+	saved_conf = conf;
+	has_saved_conf = true;
+
 	// Sekcja "Custom brightness" jest ukryta - zawsze odznaczona.
 	gp_box_image_prefs->setChecked(false);
 
