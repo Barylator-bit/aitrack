@@ -14,7 +14,7 @@
 
 Presenter::Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, std::unique_ptr<ConfigMgr>&& conf_mgr)
 {
-	
+
 	logger = spdlog::get("aitrack");
 
 	this->tracker_factory = std::move(t_factory);
@@ -27,7 +27,7 @@ Presenter::Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, s
 
 	this->paint = state.show_video_feed;
 	this->filter = nullptr;
-	
+
 	// Init available model names to show in the GUI
 	this->tracker_factory->get_model_names(state.model_names);
 
@@ -137,7 +137,7 @@ void Presenter::init_tracker(int type)
 #endif
 			this->logger->info("Rebuilding tracker with new parameters");
 			this->t.reset(nullptr);
-			
+
 			std::cout << "Scale_X: " << state.head_scale_x << "Scale_Y: " << state.head_scale_y << std::endl;
 
 			this->t = tracker_factory->
@@ -163,7 +163,7 @@ void Presenter::init_tracker(int type)
 			all_cameras[state.selected_camera]->height,
 			(float)state.prior_distance,
 			this->state.camera_fov,
-			tracker_factory->get_type(type), 
+			tracker_factory->get_type(type),
 			state.head_scale_x,
 			1,//state.head_scale_y,
 			1//state.head_scale_z
@@ -190,7 +190,7 @@ void Presenter::run_loop()
 
 	this->logger->info("Starting camera {} capture", state.selected_camera);
 
-	try 
+	try
 	{
 		cam->start_camera();
 		this->logger->info("Camera {} started capturing", state.selected_camera);
@@ -200,9 +200,11 @@ void Presenter::run_loop()
 		{
 			auto loop_start_time = std::chrono::steady_clock::now();
 			cam->get_frame(video_tex_pixels.get());
+			auto camera_done_time = std::chrono::steady_clock::now();
 			cv::Mat mat(cam->height, cam->width, CV_8UC3, video_tex_pixels.get());
 
 			t->predict(mat, d, this->filter);
+			auto tracking_done_time = std::chrono::steady_clock::now();
 
 			if (d.face_detected)
 			{
@@ -228,7 +230,17 @@ void Presenter::run_loop()
 			if (loop_duration < frame_duration)
 				QThread::msleep((frame_duration - loop_duration).count());
 //#ifdef _DEBUG
-			std::cout << "Iteration took: " << (int)(loop_duration.count()) << " ms" << std::endl;
+			// camera   = czekanie na klatkę z kamery
+			// tracking = wykrycie twarzy + punkty twarzy + solver
+			// other    = rysowanie podglądu, wysyłka UDP, obsługa okna
+			auto camera_ms = std::chrono::duration_cast<std::chrono::milliseconds>(camera_done_time - loop_start_time).count();
+			auto tracking_ms = std::chrono::duration_cast<std::chrono::milliseconds>(tracking_done_time - camera_done_time).count();
+			auto other_ms = std::chrono::duration_cast<std::chrono::milliseconds>(loop_end_time - tracking_done_time).count();
+			std::cout << "Iteration took: " << (int)(loop_duration.count()) << " ms"
+				<< "  (camera: " << (int)camera_ms
+				<< " ms, tracking: " << (int)tracking_ms
+				<< " ms, other: " << (int)other_ms
+				<< " ms, face: " << (d.face_detected ? "yes" : "no") << ")" << std::endl;
 //#endif
 		}
 
@@ -450,5 +462,5 @@ void Presenter::on_update_check_completed(bool update_exists)
 		this->view->show_message("New update available. Check https://github.com/Barylator-bit/aitrack/releases", MSG_SEVERITY::NORMAL);
 		this->logger->info("New release has been found.");
 	}
-	
+
 }
