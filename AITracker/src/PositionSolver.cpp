@@ -180,6 +180,8 @@ PositionSolver::PositionSolver(
 }
 
 
+// ŁATKA 1: solvePnP startuje od ostatniej poprawnej pozy (tryb base),
+// z powrotem do stałych startowych, gdy wynik jest błędny.
 void PositionSolver::solve_rotation(FaceData* face_data)
 {
     int contour_idx = 0;
@@ -195,7 +197,7 @@ void PositionSolver::solve_rotation(FaceData* face_data)
     cv::Mat rvec, tvec;
 
     // Uruchamia solvePnP, startując od podanej pozy.
-    auto run_pnp = [&](const cv::Vec3d& guess_r, const cv::Vec3d& guess_t, bool use_guess)
+    auto run_pnp = [&](const std::vector<double>& guess_r, const std::vector<double>& guess_t, bool use_guess)
     {
         rvec = cv::Mat(guess_r, true);
         tvec = cv::Mat(guess_t, true);
@@ -220,7 +222,7 @@ void PositionSolver::solve_rotation(FaceData* face_data)
         return true;
     };
 
-    // rv/tv przechowują teraz ostatnie poprawne rozwiązanie
+    // rv/tv przechowują ostatnie poprawne rozwiązanie
     // (przed pierwszą klatką są to stałe początkowe, jak w oryginale).
     const bool use_guess = !this->complex;
     run_pnp(rv, tv, use_guess);
@@ -232,19 +234,18 @@ void PositionSolver::solve_rotation(FaceData* face_data)
         if (!solution_is_finite() || !same_side)
         {
             // Fallback: dokładnie to, co robił oryginalny kod.
-            const cv::Vec3d prior_rv(this->prior_pitch, this->prior_yaw, -1.57);
-            const cv::Vec3d prior_tv(0.0, 0.0, this->prior_distance);
+            const std::vector<double> prior_rv = { (double)this->prior_pitch, (double)this->prior_yaw, -1.57 };
+            const std::vector<double> prior_tv = { 0.0, 0.0, (double)this->prior_distance };
             run_pnp(prior_rv, prior_tv, true);
         }
     }
 
-    // Zapamiętaj SUROWE rozwiązanie (wektor rotacji + translacja) jako punkt startowy
-    // następnej klatki. Musi to być PRZED get_euler(), bo ta funkcja nadpisuje rvec
-    // kątami Eulera w stopniach.
+    // Zapamiętaj SUROWE rozwiązanie jako punkt startowy następnej klatki.
+    // Musi to być PRZED get_euler(), bo ta funkcja nadpisuje rvec kątami Eulera.
     if (solution_is_finite())
     {
-        rv = cv::Vec3d(rvec.at<double>(0, 0), rvec.at<double>(1, 0), rvec.at<double>(2, 0));
-        tv = cv::Vec3d(tvec.at<double>(0, 0), tvec.at<double>(1, 0), tvec.at<double>(2, 0));
+        rv = { rvec.at<double>(0, 0), rvec.at<double>(1, 0), rvec.at<double>(2, 0) };
+        tv = { tvec.at<double>(0, 0), tvec.at<double>(1, 0), tvec.at<double>(2, 0) };
     }
 
     get_euler(rvec, tvec);
@@ -283,8 +284,10 @@ void PositionSolver::set_prior_distance(float new_distance)
     this->tv[2] = this->prior_distance;
 }
 
-void PositionSolver::calibrate_head_scale(FaceData& face_data)
 
+// ŁATKA 2: kalibracja mierzy proporcje Twojej twarzy na obrazie
+// i nakłada korektę bezpośrednio na szerokość modelu 3D.
+void PositionSolver::calibrate_head_scale(FaceData& face_data)
 {
     // Proporcje twarzy na obrazie (poziomo: punkty 0-16, pionowo: 27-8)
     std::tuple<double, double> face_dims = get_2dhead_dims(face_data);
@@ -322,9 +325,10 @@ double PositionSolver::get_x_scale()
     return head3dScale.at<double>(1, 1);
 }
 
+// ŁATKA 2: wiersze modelu wyszukiwane po numerze punktu twarzy,
+// więc działa dla modeli 18- i 29-punktowych.
 std::tuple<double, double> PositionSolver::get_3dhead_dims()
 {
-   {
     auto row_of = [this](int landmark_id) -> int
     {
         for (int r = 0; r < (int)contour_indices.size(); r++)
@@ -342,10 +346,9 @@ std::tuple<double, double> PositionSolver::get_3dhead_dims()
     if (r_jaw < 0 || r_nose < 0 || r_chin < 0)
         return std::tuple<double, double>(1.0, 1.0);
 
-    // Modele 3D są symetryczne względem osi x = 0, więc szerokość to 2 * |x| punktu 0
-    // (pierwsza kolumna modelu = poziomy wymiar twarzy).
+    // Modele 3D są symetryczne względem x = 0, więc szerokość to 2 * |x| punktu 0.
     double model_width = 2.0 * std::fabs(mat3dcontour.at<double>(r_jaw, 0));
-    // Wysokość: nasada nosa (27) -> broda (8), druga kolumna modelu.
+    // Wysokość: nasada nosa (27) -> broda (8).
     double model_height = std::fabs(mat3dcontour.at<double>(r_nose, 1) - mat3dcontour.at<double>(r_chin, 1));
 
     return std::tuple<double, double>(model_width, model_height);
