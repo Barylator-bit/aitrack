@@ -58,6 +58,11 @@ StandardTracker::StandardTracker(std::unique_ptr<PositionSolver>&& solver, std::
     );
 
     this->tensor_input_size = get_lm_input_size();
+
+        // Filtr One Euro na punktach twarzy (66 punktów x 2 współrzędne, w pikselach).
+    // min_cutoff: mniejszy = spokojniej w bezruchu (ale więcej opóźnienia)
+    // beta:       większy = mniej opóźnienia przy szybkim ruchu (ale więcej drżenia w ruchu)
+    landmark_filter = std::make_unique<OneEuroFilter>(66 * 2, 1.5f, 0.05f, 1.0f);
 }
 
 StandardTracker::~StandardTracker()
@@ -70,7 +75,16 @@ void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::un
     detect_face(image, face_data); 
 
     if (face_data.face_detected)
+
     {
+         // Zabezpieczenie: zbyt mały/odwrócony prostokąt twarzy (np. twarz na skraju kadru)
+        // powodował wyjątek OpenCV przy wycinaniu obrazu.
+        if (face_data.face_coords[2] - face_data.face_coords[0] < 8 ||
+            face_data.face_coords[3] - face_data.face_coords[1] < 8)
+        {
+            face_data.face_detected = false;
+            return;
+        }
         cv::Point p1(face_data.face_coords[0], face_data.face_coords[1]);
         cv::Point p2(face_data.face_coords[2], face_data.face_coords[3]);
         cv::Mat cropped = image(cv::Rect(p1, p2));
@@ -85,8 +99,10 @@ void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::un
 
         this->detect_landmarks(cropped, face_data.face_coords[0], face_data.face_coords[1], scale_x, scale_y, face_data);
 
+        // Włączenie/wyłączenie filtrowania w ustawieniach nadal działa (filter != nullptr),
+        // ale wygładzaniem zajmuje się teraz filtr One Euro.
         if (filter != nullptr)
-            filter->filter(face_data.landmark_coords, face_data.landmark_coords);
+            landmark_filter->filter(face_data.landmark_coords, face_data.landmark_coords);
 
         solver->solve_rotation(&face_data);
     }
@@ -118,8 +134,8 @@ float StandardTracker::get_distance_squared(float x0, float y0, float x1, float 
 int StandardTracker::get_center_weighted_faces_row(const cv::Mat& image, const cv::Mat& faces)
 {
     // get center coordinates for image
-    float image_center_x = (float)(image.rows / 2);
-    float image_center_y = (float)(image.cols / 2);
+    float image_center_x = (float)(image.cols / 2);
+    float image_center_y = (float)(image.rows / 2);
 
     float smallest_distance_squared = 0.0f;
     int   center_weighted_face_row  = -1;
@@ -166,7 +182,7 @@ void StandardTracker::detect_face(const cv::Mat& image, FaceData& face_data)
         int  faces_row = 0;
         bool center_weighted = true; // make center weighted face detection configurable
         if (center_weighted)
-            faces_row = get_center_weighted_faces_row(image, faces);
+                faces_row = get_center_weighted_faces_row(resized, faces);
         float x0 = faces.at<float>(faces_row, 0);
         float y0 = faces.at<float>(faces_row, 1);
         float face_w = faces.at<float>(faces_row, 2);
