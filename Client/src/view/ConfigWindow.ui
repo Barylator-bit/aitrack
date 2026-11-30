@@ -9,24 +9,24 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>411</width>
-    <height>401</height>
+    <width>560</width>
+    <height>420</height>
    </rect>
   </property>
   <property name="minimumSize">
    <size>
-    <width>411</width>
-    <height>401</height>
+    <width>560</width>
+    <height>420</height>
    </size>
   </property>
   <property name="maximumSize">
    <size>
-    <width>411</width>
-    <height>401</height>
+    <width>560</width>
+    <height>420</height>
    </size>
   </property>
   <property name="windowTitle">
-   <string>ConfigWindow</string>
+   <string>Configuration</string>
   </property>
   <property name="windowIcon">
    <iconset resource="../../res/Resource.qrc">
@@ -42,9 +42,9 @@
    <property name="geometry">
     <rect>
      <x>10</x>
-     <y>20</y>
-     <width>191</width>
-     <height>281</height>
+     <y>10</y>
+     <width>230</width>
+     <height>350</height>
     </rect>
    </property>
    <property name="title">
@@ -53,10 +53,10 @@
    <widget class="QWidget" name="layoutWidget">
     <property name="geometry">
      <rect>
-      <x>20</x>
-      <y>20</y>
-      <width>151</width>
-      <height>111</height>
+      <x>15</x>
+      <y>28</y>
+      <width>200</width>
+      <height>130</height>
      </rect>
     </property>
     <layout class="QGridLayout" name="imageparamslayout">
@@ -135,9 +135,9 @@
    <widget class="QGroupBox" name="gbImageParams">
     <property name="geometry">
      <rect>
-      <x>20</x>
-      <y>150</y>
-      <width>151</width>
+      <x>15</x>
+      <y>220</y>
+      <width>200</width>
       <height>121</height>
      </rect>
     </property>
@@ -155,7 +155,7 @@
       <rect>
        <x>10</x>
        <y>40</y>
-       <width>131</width>
+       <width>180</width>
        <height>20</height>
       </rect>
      </property>
@@ -183,8 +183,8 @@
       <rect>
        <x>10</x>
        <y>68</y>
-       <width>47</width>
-       <height>13</height>
+       <width>100</width>
+       <height>16</height>
       </rect>
      </property>
      <property name="text">
@@ -196,8 +196,8 @@
       <rect>
        <x>10</x>
        <y>20</y>
-       <width>47</width>
-       <height>13</height>
+       <width>100</width>
+       <height>16</height>
       </rect>
      </property>
      <property name="text">
@@ -209,7 +209,7 @@
       <rect>
        <x>10</x>
        <y>88</y>
-       <width>131</width>
+       <width>180</width>
        <height>20</height>
       </rect>
      </property>
@@ -234,9 +234,9 @@
    <property name="geometry">
     <rect>
      <x>10</x>
-     <y>360</y>
-     <width>381</width>
-     <height>31</height>
+     <y>375</y>
+     <width>540</width>
+     <height>34</height>
     </rect>
    </property>
    <property name="text">
@@ -249,10 +249,10 @@
    </property>
    <property name="geometry">
     <rect>
-     <x>210</x>
-     <y>21</y>
-     <width>191</width>
-     <height>71</height>
+     <x>250</x>
+     <y>10</y>
+     <width>300</width>
+     <height>90</height>
     </rect>
    </property>
    <property name="title">
@@ -267,10 +267,10 @@
    <widget class="QLineEdit" name="ipField">
     <property name="geometry">
      <rect>
-      <x>90</x>
-      <y>20</y>
-      <width>91</width>
-      <height>15</height>
+      <x>120</x>
+      <y>28</y>
+      <width>165</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="acceptDrops">
@@ -278,9 +278,6 @@
     </property>
     <property name="toolTip">
      <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;IP address where Opentrack is running. Leave empty for using local PC IP address.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
-    </property>
-    <property name="whatsThis">
-     <string>asadf</string>
     </property>
     <property name="layoutDirection">
      <enum>Qt::LeftToRight</enum>
@@ -292,10 +289,10 @@
    <widget class="QLabel" name="label_7">
     <property name="geometry">
      <rect>
-      <x>20</x>
-      <y>20</y>
-      <width>21</width>
-      <height>10</height>
+      <x>15</x>
+      <y>28</y>
+      <width>90</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="text">
@@ -305,10 +302,10 @@
    <widget class="QLabel" name="label_8">
     <property name="geometry">
      <rect>
-      <x>20</x>
-      <y>50</y>
-      <width>21</width>
-      <height>10</height>
+      <x>15</x>
+      <y>58</y>
+      <width>90</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="text">
@@ -318,10 +315,10 @@
    <widget class="QLineEdit" name="portField">
     <property name="geometry">
      <rect>
-      <x>140</x>
-      <y>50</y>
-      <width>41</width>
-      <height>15</height>
+      <x>120</x>
+      <y>58</y>
+      <width>80</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="layoutDirection">
@@ -335,10 +332,10 @@
   <widget class="QGroupBox" name="paramsGroupBox">
    <property name="geometry">
     <rect>
-     <x>210</x>
-     <y>100</y>
-     <width>191</width>
-     <height>181</height>
+     <x>250</x>
+     <y>110</y>
+     <width>300</width>
+     <height>190</height>
     </rect>
    </property>
    <property name="title">
@@ -347,10 +344,10 @@
    <widget class="QLabel" name="label_9">
     <property name="geometry">
      <rect>
-      <x>10</x>
-      <y>21</y>
-      <width>61</width>
-      <height>18</height>
+      <x>15</x>
+      <y>28</y>
+      <width>115</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="text">
@@ -360,10 +357,36 @@
    <widget class="QLineEdit" name="distanceField">
     <property name="geometry">
      <rect>
-      <x>90</x>
-      <y>22</y>
-      <width>61</width>
-      <height>20</height>
+      <x>140</x>
+      <y>28</y>
+      <width>80</width>
+      <height>24</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string/>
+    </property>
+   </widget>
+   <widget class="QLabel" name="label_11">
+    <property name="geometry">
+     <rect>
+      <x>15</x>
+      <y>58</y>
+      <width>115</width>
+      <height>24</height>
+     </rect>
+    </property>
+    <property name="text">
+     <string>Camera FOV</string>
+    </property>
+   </widget>
+   <widget class="QLineEdit" name="fovField">
+    <property name="geometry">
+     <rect>
+      <x>140</x>
+      <y>58</y>
+      <width>80</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="text">
@@ -373,10 +396,10 @@
    <widget class="QLabel" name="label_10">
     <property name="geometry">
      <rect>
-      <x>10</x>
-      <y>76</y>
-      <width>121</width>
-      <height>16</height>
+      <x>15</x>
+      <y>88</y>
+      <width>115</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="text">
@@ -386,20 +409,20 @@
    <widget class="QComboBox" name="modeltypeSelect">
     <property name="geometry">
      <rect>
-      <x>27</x>
-      <y>94</y>
-      <width>121</width>
-      <height>22</height>
+      <x>140</x>
+      <y>88</y>
+      <width>145</width>
+      <height>24</height>
      </rect>
     </property>
    </widget>
    <widget class="QCheckBox" name="landmarkStabChck">
     <property name="geometry">
      <rect>
-      <x>13</x>
-      <y>118</y>
-      <width>131</width>
-      <height>31</height>
+      <x>15</x>
+      <y>120</y>
+      <width>270</width>
+      <height>24</height>
      </rect>
     </property>
     <property name="toolTip">
@@ -415,39 +438,13 @@
      <bool>true</bool>
     </property>
    </widget>
-   <widget class="QLineEdit" name="fovField">
-    <property name="geometry">
-     <rect>
-      <x>90</x>
-      <y>51</y>
-      <width>60</width>
-      <height>20</height>
-     </rect>
-    </property>
-    <property name="text">
-     <string/>
-    </property>
-   </widget>
-   <widget class="QLabel" name="label_11">
-    <property name="geometry">
-     <rect>
-      <x>10</x>
-      <y>50</y>
-      <width>71</width>
-      <height>18</height>
-     </rect>
-    </property>
-    <property name="text">
-     <string>Camera FOV</string>
-    </property>
-   </widget>
    <widget class="QPushButton" name="calibrateBtn">
     <property name="geometry">
      <rect>
-      <x>50</x>
+      <x>15</x>
       <y>150</y>
-      <width>101</width>
-      <height>23</height>
+      <width>140</width>
+      <height>30</height>
      </rect>
     </property>
     <property name="locale">
@@ -461,10 +458,10 @@
   <widget class="QGroupBox" name="generalGroupBox">
    <property name="geometry">
     <rect>
-     <x>210</x>
-     <y>280</y>
-     <width>191</width>
-     <height>71</height>
+     <x>250</x>
+     <y>310</y>
+     <width>300</width>
+     <height>50</height>
     </rect>
    </property>
    <property name="title">
@@ -489,8 +486,11 @@
     </item>
     <item>
      <widget class="QCheckBox" name="enableTrackingCheckbox">
+      <property name="toolTip">
+       <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Ctrl+T starts and stops tracking, also while AITracker is in the background.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+      </property>
       <property name="text">
-       <string>Start/Stop Tracking shortcut</string>
+       <string>Start/Stop Tracking shortcut (Ctrl+T)</string>
       </property>
      </widget>
     </item>
