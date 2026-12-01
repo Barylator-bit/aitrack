@@ -35,9 +35,13 @@ void Ps3Camera::stop_camera()
 	this->ctx.eye->stop();
 }
 
-void Ps3Camera::get_frame(uint8_t *buffer) 
+bool Ps3Camera::get_frame(uint8_t *buffer) 
 {
+	// getFrame() czeka na klatkę ze strumienia; bez działającego strumienia nie ma nowej klatki.
+	if (!this->ctx.eye || !this->ctx.eye->isStreaming())
+		return false;
 	this->ctx.eye->getFrame(buffer);
+	return true;
 }
 
 void Ps3Camera::set_settings(CameraSettings& settings)

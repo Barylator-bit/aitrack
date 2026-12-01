@@ -11,7 +11,12 @@ public:
 
 	virtual void start_camera() = 0;
 	virtual void stop_camera() = 0;
-	virtual void get_frame(uint8_t* buffer) = 0;
+	/**
+	* Copies the next frame (BGR, width x height x 3 bytes) into buffer.
+	* @returns true only if a new, valid frame was written. On false the buffer
+	*          content is undefined and must not be processed.
+	*/
+	virtual bool get_frame(uint8_t* buffer) = 0;
 	virtual void set_settings(CameraSettings& settings) = 0;
 	virtual CameraSettings get_settings() = 0;
 

@@ -18,6 +18,10 @@ public:
 
 	bool face_detected;
 
+	// true tylko wtedy, gdy solver zwrócił wiarygodną pozycję głowy
+	// (do OpenTracka wysyłamy wyłącznie takie pozycje)
+	bool pose_valid;
+
 	FaceData();
 
 	std::string to_string();

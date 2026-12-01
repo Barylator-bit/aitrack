@@ -28,12 +28,16 @@ private:
 	};
 
 	WSAData data;
-	SOCKET s;
+	bool wsa_started = false;
+	SOCKET s = INVALID_SOCKET;
+	int dest_len = 0;
 
 public:
 	std::string ip;
 	int port;
 	bool valid = true;
+	// Last Winsock error code of a failed send (0 = none)
+	int last_error = 0;
 
 	UDPSender(const char* dest_ip, int dest_port);
 	~UDPSender();
@@ -42,5 +46,5 @@ public:
 		Sends a data vector to opentrack.
 		@param data: Size 6 array which contains [X,Y,Z,Yaw,Pitch,Roll].
 	*/
-	void send_data(double* data);
+	bool send_data(double* data);
 };

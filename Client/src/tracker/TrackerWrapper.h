@@ -36,6 +36,9 @@ public:
 	void update_distance_param(float new_distance);
 	virtual TRACKER_TYPE get_type();
 	void calibrate(FaceData& face_data);
+	void reset_state();
+	// Relative reprojection error of the last pose attempt (-1 = none), for diagnostics.
+	double get_last_reprojection_error();
 	TrackerMetadata get_model_config();
 };
 

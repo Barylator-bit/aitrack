@@ -95,6 +95,7 @@ void OCVCamera::start_camera()
 	{
 		throw std::runtime_error("No compatible camera found.");
 	}
+	size_mismatch_reported = false;
 
 	// Wymuszenie MJPG (musi być przed ustawieniem rozdzielczości)
 	const std::string mode = get_cam_mode();
@@ -144,27 +145,51 @@ void OCVCamera::stop_camera()
 	cap.release();
 }
 
-void OCVCamera::get_frame(uint8_t* buffer)
+bool OCVCamera::get_frame(uint8_t* buffer)
 {
 	cv::Mat frame;
-	cap.read(frame);
+	bool ok = false;
+	try
+	{
+		ok = cap.read(frame);
+	}
+	catch (const cv::Exception& ex)
+	{
+		std::cout << "[Camera] read failed: " << ex.what() << std::endl;
+		ok = false;
+	}
 
-	// Pusta klatka (np. chwilowy błąd sterownika) - zostawiamy poprzednią zawartość bufora.
-	if (frame.empty())
-		return;
+	// Brak nowej klatki (chwilowy błąd sterownika, kamera odłączona) - nic nie zapisujemy.
+	if (!ok || frame.empty() || frame.depth() != CV_8U)
+		return false;
 
-	// Jeśli sterownik zignorował żądaną rozdzielczość, dopasuj klatkę do rozmiaru bufora,
-	// zamiast pisać poza nim.
+	// Ujednolicenie formatu do 3-kanałowego BGR.
+	if (frame.channels() == 1)
+		cv::cvtColor(frame, frame, cv::COLOR_GRAY2BGR);
+	else if (frame.channels() == 4)
+		cv::cvtColor(frame, frame, cv::COLOR_BGRA2BGR);
+	else if (frame.channels() != 3)
+		return false;
+
+	// Sterownik może zignorować żądaną rozdzielczość. Bufor i solver są ustawione na
+	// width x height, więc dopasowujemy klatkę do tego rozmiaru (punkty twarzy i macierz
+	// kamery solvera liczone są wtedy na tym samym obrazie).
 	if (frame.cols != this->width || frame.rows != this->height)
+	{
+		if (!size_mismatch_reported)
+		{
+			size_mismatch_reported = true;
+			std::cout << "[Camera] camera delivers " << frame.cols << "x" << frame.rows
+				<< " instead of " << this->width << "x" << this->height << ", resizing" << std::endl;
+		}
 		cv::resize(frame, frame, cv::Size(this->width, this->height));
+	}
 
-	cv::flip(frame, frame, 1);
-
-	if (frame.isContinuous())
-		std::memcpy(buffer, frame.data, (size_t)frame.cols * frame.rows * 3);
-	else
-		for (int r = 0; r < frame.rows; r++)
-			std::memcpy(buffer + (size_t)r * frame.cols * 3, frame.ptr(r), (size_t)frame.cols * 3);
+	// Odbicie lustrzane prosto do bufora docelowego (bez dodatkowej kopii).
+	// Nagłówek z jawnym stride = width * 3, więc wiersze bufora są ciągłe.
+	cv::Mat out(this->height, this->width, CV_8UC3, buffer, (size_t)this->width * 3);
+	cv::flip(frame, out, 1);
+	return true;
 }
 
 void OCVCamera::set_settings(CameraSettings& settings)

@@ -32,6 +32,19 @@ void TrackerWrapper::calibrate(FaceData& face_data)
     model->calibrate(face_data);
 }
 
+void TrackerWrapper::reset_state()
+{
+    if (model)
+        model->reset_state();
+}
+
+double TrackerWrapper::get_last_reprojection_error()
+{
+    if (model && model->solver)
+        return model->solver->last_reprojection_error;
+    return -1.0;
+}
+
 TrackerMetadata TrackerWrapper::get_model_config()
 {
     return model->get_metadata();

@@ -57,6 +57,12 @@ public:
 	{
 	}
 
+	// Zapomina historię - następna klatka zostanie przepuszczona bez wygładzania.
+	void reset()
+	{
+		has_prev = false;
+	}
+
 	void filter(float* in_array, float* out_array) override
 	{
 		Clock::time_point now = Clock::now();

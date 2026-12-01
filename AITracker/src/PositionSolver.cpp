@@ -1,5 +1,7 @@
 #include "PositionSolver.h"
 #include <cmath>
+#include <algorithm>
+#include <vector>
 
 #define USE_FOV  // Use FOV correction for the camera matrix.
 
@@ -182,10 +184,17 @@ PositionSolver::PositionSolver(
 }
 
 
-// ŁATKA 1: solvePnP startuje od ostatniej poprawnej pozy (tryb base),
-// z powrotem do stałych startowych, gdy wynik jest błędny.
-void PositionSolver::solve_rotation(FaceData* face_data)
+// Rozwiązuje pozę głowy dla wykrytych punktów twarzy.
+// Zwraca true i ustawia face_data->pose_valid tylko dla wiarygodnego wyniku:
+//  - solvePnP zgłosił sukces,
+//  - wektory są skończone, a odległość/przesunięcie mieszczą się w sensownych granicach,
+//  - średni błąd reprojekcji punktów, liczony względem rozmiaru twarzy na obrazie,
+//    jest poniżej progu (max_reprojection_error).
+// Nieudany pomiar nie zmienia ostatniej wiarygodnej pozy (rv/tv), od której startuje kolejna klatka.
+bool PositionSolver::solve_rotation(FaceData* face_data)
 {
+    face_data->pose_valid = false;
+
     int contour_idx = 0;
     for (int j = 0; j < 2; j++)
     {
@@ -196,23 +205,21 @@ void PositionSolver::solve_rotation(FaceData* face_data)
         }
     }
 
-    cv::Mat rvec, tvec;
-
-    // Uruchamia solvePnP, startując od podanej pozy.
-    auto run_pnp = [&](const std::vector<double>& guess_r, const std::vector<double>& guess_t, bool use_guess)
+    // Rozmiar twarzy na obrazie (przekątna prostokąta otaczającego użyte punkty)
+    float min_a = 1e9f, min_b = 1e9f, max_a = -1e9f, max_b = -1e9f;
+    for (int i = 0; i < (int)contour_indices.size(); i++)
     {
-        rvec = cv::Mat(guess_r, true);
-        tvec = cv::Mat(guess_t, true);
-        solvePnP(mat3dcontour,
-            landmark_points_buffer,
-            this->camera_matrix,
-            this->camera_distortion,
-            rvec,
-            tvec,
-            use_guess, //extrinsic guess
-            cv::SOLVEPNP_ITERATIVE
-        );
-    };
+        cv::Vec2f p = landmark_points_buffer.at<cv::Vec2f>(i, 0);
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]))
+            return false;
+        min_a = (std::min)(min_a, p[0]); max_a = (std::max)(max_a, p[0]);
+        min_b = (std::min)(min_b, p[1]); max_b = (std::max)(max_b, p[1]);
+    }
+    const double face_size = std::sqrt((double)(max_a - min_a) * (max_a - min_a) + (double)(max_b - min_b) * (max_b - min_b));
+    if (!(face_size > 4.0))
+        return false;
+
+    cv::Mat rvec, tvec;
 
     auto solution_is_finite = [&]()
     {
@@ -224,31 +231,90 @@ void PositionSolver::solve_rotation(FaceData* face_data)
         return true;
     };
 
-    // rv/tv przechowują ostatnie poprawne rozwiązanie
-    // (przed pierwszą klatką są to stałe początkowe, jak w oryginale).
+    // Uruchamia solvePnP, startując od podanej pozy. Zwraca wynik solvePnP i skończoność wektorów.
+    auto run_pnp = [&](const std::vector<double>& guess_r, const std::vector<double>& guess_t, bool use_guess)
+    {
+        rvec = cv::Mat(guess_r, true);
+        tvec = cv::Mat(guess_t, true);
+        bool ok = false;
+        try
+        {
+            ok = cv::solvePnP(mat3dcontour,
+                landmark_points_buffer,
+                this->camera_matrix,
+                this->camera_distortion,
+                rvec,
+                tvec,
+                use_guess, //extrinsic guess
+                cv::SOLVEPNP_ITERATIVE
+            );
+        }
+        catch (const cv::Exception&)
+        {
+            ok = false;
+        }
+        return ok && solution_is_finite();
+    };
+
+    // Czy wynik jest sensowny: granice przesunięcia + błąd reprojekcji względem rozmiaru twarzy.
+    auto is_plausible = [&]()
+    {
+        const double tx = tvec.at<double>(0, 0), ty = tvec.at<double>(1, 0), tz = tvec.at<double>(2, 0);
+        // jednostki modelu: wynik * 10 = cm (patrz niżej), więc 0.2 = 2 cm, 40 = 4 m
+        if (std::fabs(tz) < 0.2 || std::fabs(tz) > 40.0 || std::fabs(tx) > 40.0 || std::fabs(ty) > 40.0)
+            return false;
+
+        std::vector<cv::Point2f> projected;
+        try
+        {
+            cv::projectPoints(mat3dcontour, rvec, tvec, this->camera_matrix, this->camera_distortion, projected);
+        }
+        catch (const cv::Exception&)
+        {
+            return false;
+        }
+        if (projected.size() != contour_indices.size())
+            return false;
+
+        double err = 0.0;
+        for (size_t i = 0; i < projected.size(); i++)
+        {
+            cv::Vec2f p = landmark_points_buffer.at<cv::Vec2f>((int)i, 0);
+            const double da = projected[i].x - p[0];
+            const double db = projected[i].y - p[1];
+            err += std::sqrt(da * da + db * db);
+        }
+        err /= (double)projected.size();
+        this->last_reprojection_error = err / face_size;
+        return std::isfinite(this->last_reprojection_error) &&
+            this->last_reprojection_error <= this->max_reprojection_error;
+    };
+
+    // rv/tv przechowują ostatnie wiarygodne rozwiązanie
+    // (przed pierwszą klatką i po reset() są to stałe początkowe, jak w oryginale).
     const bool use_guess = !this->complex;
-    run_pnp(rv, tv, use_guess);
+    bool ok = run_pnp(rv, tv, use_guess) && is_plausible();
 
     if (use_guess)
     {
         // Rozwiązanie po drugiej stronie osi Z niż poprzednie = przeskok na lustrzane minimum.
-        const bool same_side = (tvec.at<double>(2, 0) * tv[2]) > 0.0;
-        if (!solution_is_finite() || !same_side)
+        const bool same_side = ok && (tvec.at<double>(2, 0) * tv[2]) > 0.0;
+        if (!ok || !same_side)
         {
-            // Fallback: dokładnie to, co robił oryginalny kod.
+            // Próba awaryjna: start od stałych początkowych (jak w oryginale). Też musi przejść walidację.
             const std::vector<double> prior_rv = { (double)this->prior_pitch, (double)this->prior_yaw, -1.57 };
             const std::vector<double> prior_tv = { 0.0, 0.0, (double)this->prior_distance };
-            run_pnp(prior_rv, prior_tv, true);
+            ok = run_pnp(prior_rv, prior_tv, true) && is_plausible();
         }
     }
 
+    if (!ok)
+        return false;
+
     // Zapamiętaj SUROWE rozwiązanie jako punkt startowy następnej klatki.
     // Musi to być PRZED get_euler(), bo ta funkcja nadpisuje rvec kątami Eulera.
-    if (solution_is_finite())
-    {
-        rv = { rvec.at<double>(0, 0), rvec.at<double>(1, 0), rvec.at<double>(2, 0) };
-        tv = { tvec.at<double>(0, 0), tvec.at<double>(1, 0), tvec.at<double>(2, 0) };
-    }
+    rv = { rvec.at<double>(0, 0), rvec.at<double>(1, 0), rvec.at<double>(2, 0) };
+    tv = { tvec.at<double>(0, 0), tvec.at<double>(1, 0), tvec.at<double>(2, 0) };
 
     get_euler(rvec, tvec);
 
@@ -262,10 +328,27 @@ void PositionSolver::solve_rotation(FaceData* face_data)
     correct_rotation(*face_data);
     clip_rotations(*face_data);
 
+    for (int i = 0; i < 3; i++)
+    {
+        if (!std::isfinite(face_data->rotation[i]) || !std::isfinite(face_data->translation[i]))
+            return false;
+    }
+
 #ifdef _DEBUG
     std::cout << face_data->to_string() << std::endl; // disable copy constructor and output to std::cout
 #endif
 
+    face_data->pose_valid = true;
+    return true;
+}
+
+// Przywraca punkt startowy solvera do stałych początkowych
+// (po Stop, po dłuższej utracie twarzy, po zmianie źródła obrazu).
+void PositionSolver::reset()
+{
+    this->rv = { (double)this->prior_pitch, (double)this->prior_yaw, -1.57 };
+    this->tv = { 0.0, 0.0, (double)this->prior_distance };
+    this->last_reprojection_error = -1.0;
 }
 
 void PositionSolver::set_prior_pitch(float new_pitch)

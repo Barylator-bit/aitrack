@@ -72,6 +72,7 @@ StandardTracker::~StandardTracker()
 
 void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter)
 {
+    face_data.pose_valid = false;
     detect_face(image, face_data); 
 
     if (face_data.face_detected)
@@ -104,8 +105,16 @@ void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::un
         if (filter != nullptr)
             landmark_filter->filter(face_data.landmark_coords, face_data.landmark_coords);
 
-        solver->solve_rotation(&face_data);
+        solver->solve_rotation(&face_data);   // ustawia face_data.pose_valid
     }
+}
+
+void StandardTracker::reset_state()
+{
+    if (solver)
+        solver->reset();
+    if (landmark_filter)
+        landmark_filter->reset();
 }
 
 void StandardTracker::calibrate(FaceData& face_data)

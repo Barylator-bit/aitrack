@@ -31,7 +31,18 @@ public:
 		Stores solved translation/rotation on the face_data object
 		@param face_data FaceData instance with 2D landmark coordinates detected
 	*/
-	virtual void solve_rotation(FaceData* face_data);
+	virtual bool solve_rotation(FaceData* face_data);
+
+	/**
+		Resets the solver's starting point to the initial priors
+		(after Stop, a longer face loss or a change of the image source).
+	*/
+	virtual void reset();
+
+	// Mean reprojection error of the last attempt, relative to the face size in the image (-1 = none yet).
+	double last_reprojection_error = -1.0;
+	// Poses with a larger relative reprojection error are rejected.
+	double max_reprojection_error = 0.25;
 	virtual void set_prior_pitch(float new_pitch);
 	virtual void set_prior_yaw(float new_yaw);
 	virtual void set_prior_distance(float new_distance);

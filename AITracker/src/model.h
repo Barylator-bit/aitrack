@@ -25,6 +25,9 @@ public:
 	virtual void predict(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter = {}) {};
 	virtual void calibrate(FaceData& face_data) {};
 	virtual TrackerMetadata get_metadata() = 0;
+	// Resets temporal state (solver start pose, landmark filter) after Stop,
+	// a longer face loss or a change of the image source.
+	virtual void reset_state() {};
 
 	virtual ~ITracker() {};
 };
@@ -40,6 +43,7 @@ public:
 	virtual void predict(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter = {});
 	void calibrate(FaceData& face_data);
 	TrackerMetadata get_metadata();
+	void reset_state() override;
 
 protected:
 	ImageProcessor improc;

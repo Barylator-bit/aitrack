@@ -1,6 +1,8 @@
 #include <chrono>
 #include <memory>
 #include <string.h>
+#include <algorithm>
+#include <iterator>
 
 #include "presenter.h"
 #include "opencv2/opencv.hpp"
@@ -101,24 +103,27 @@ void Presenter::init_sender(std::string &ip, int port)
 	state.ip = ip;
 	state.port = port;
 
-	// Updata only if needed.
-	if (this->udp_sender)
-	{
-		if (ip != this->udp_sender->ip && port != this->udp_sender->port)
-			return;
-	}
-
+	// Adres i port, których faktycznie użyjemy (puste IP = ten komputer, zły port = 4242).
 	std::string ip_str = ip;
 	int port_dest = port;
 	if (QString(ip_str.data()).simplified().replace(" ", "").size() < 2)
 		ip_str = "127.0.0.1";
 
-	if (port_dest == 0)
+	if (port_dest <= 0 || port_dest > 65535)
 		port_dest = 4242;
+
+	// Ten sam adres i port, a gniazdo działa - zostawiamy istniejący nadajnik.
+	// (W oryginale warunek był odwrócony: nadajnik NIE był odnawiany po zmianie adresu i portu.)
+	if (this->udp_sender && this->udp_sender->valid &&
+		this->udp_sender->ip == ip_str && this->udp_sender->port == port_dest)
+		return;
 
 	this->udp_sender = std::make_unique<UDPSender>(ip_str.data(), port_dest);
 
-	this->logger->info("UDP sender reinitialized. IP: {}  PORT: {}", ip_str, port_dest);
+	if (this->udp_sender->valid)
+		this->logger->info("UDP sender reinitialized. IP: {}  PORT: {}", ip_str, port_dest);
+	else
+		this->logger->error("UDP sender could not be created. IP: {}  PORT: {}", ip_str, port_dest);
 }
 
 void Presenter::init_tracker(int type)
@@ -182,42 +187,85 @@ void Presenter::run_loop()
 
 	cv::Scalar color_blue(255, 0, 0);
 	cv::Scalar color_magenta(255, 0, 255);
+	cv::Scalar color_orange(0, 165, 255);   // punkty twarzy, gdy pozycja została odrzucona
 
 	double buffer_data[6];
 
+	// Bez nowej klatki przez tyle czasu uznajemy kamerę za niedziałającą i kończymy sesję.
+	const std::chrono::milliseconds camera_timeout(3000);
+	// Bez wiarygodnej pozycji przez tyle czasu zerujemy stan solvera i filtra.
+	const std::chrono::milliseconds face_lost_reset(1000);
+
+	bool camera_failed = false;
+	std::string fail_reason;
+
 	this->logger->info("Starting camera {} capture", state.selected_camera);
 
-	try
+	try 
 	{
 		cam->start_camera();
 		this->logger->info("Camera {} started capturing", state.selected_camera);
 
-		std::chrono::milliseconds frame_duration(1000 / state.video_fps);
+		// Nowa sesja zaczyna od czystego stanu solvera i filtra.
+		t->reset_state();
+
+		std::chrono::milliseconds frame_duration(1000 / (std::max)(1, state.video_fps));
+		auto last_good_frame = std::chrono::steady_clock::now();
+		auto last_valid_pose = last_good_frame;
+		bool state_needs_reset = false;
+		int missed_frames = 0;
+
 		while(run)
 		{
 			auto loop_start_time = std::chrono::steady_clock::now();
-			cam->get_frame(video_tex_pixels.get());
+			const bool got_frame = cam->get_frame(video_tex_pixels.get());
 			auto camera_done_time = std::chrono::steady_clock::now();
+
+			if (!got_frame)
+			{
+				// Brak nowej klatki: nie liczymy niczego na starym obrazie i nic nie wysyłamy.
+				missed_frames++;
+				if (camera_done_time - last_good_frame > camera_timeout)
+				{
+					camera_failed = true;
+					fail_reason = "The camera stopped delivering images.";
+					break;
+				}
+				QApplication::processEvents();
+				QThread::msleep(10);
+				continue;
+			}
+			last_good_frame = camera_done_time;
+
 			cv::Mat mat(cam->height, cam->width, CV_8UC3, video_tex_pixels.get());
 
 			t->predict(mat, d, this->filter);
 			auto tracking_done_time = std::chrono::steady_clock::now();
 
-			if (d.face_detected)
+			// Do OpenTracka idzie wyłącznie wiarygodna pozycja.
+			const bool pose_ok = d.face_detected && d.pose_valid;
+			if (pose_ok)
 			{
-				if (paint)
-				{
-					paint_predictions(mat, d, color_blue, color_magenta);
-				}
-
+				last_valid_pose = tracking_done_time;
+				state_needs_reset = true;
 				update_tracking_data(d);
 				send_data(buffer_data);
+			}
+			else if (state_needs_reset && tracking_done_time - last_valid_pose > face_lost_reset)
+			{
+				// Dłuższa utrata twarzy: następna pozycja nie startuje od nieaktualnej.
+				t->reset_state();
+				state_needs_reset = false;
 			}
 
 			if (paint)
 			{
-				cv::cvtColor(mat, mat, cv::COLOR_BGR2RGB);
-				this->view->paint_video_frame(mat);
+				// Podgląd rysujemy na kopii - obraz do obliczeń zostaje nienaruszony.
+				cv::Mat preview = mat.clone();
+				if (d.face_detected)
+					paint_predictions(preview, d, color_blue, pose_ok ? color_magenta : color_orange);
+				cv::cvtColor(preview, preview, cv::COLOR_BGR2RGB);
+				this->view->paint_video_frame(preview);
 			}
 
 			QApplication::processEvents();
@@ -237,15 +285,38 @@ void Presenter::run_loop()
 				<< "  (camera: " << (int)camera_ms
 				<< " ms, tracking: " << (int)tracking_ms
 				<< " ms, other: " << (int)other_ms
-				<< " ms, face: " << (d.face_detected ? "yes" : "no") << ")" << std::endl;
+				<< " ms, face: " << (d.face_detected ? "yes" : "no")
+				<< ", pose: " << (pose_ok ? "ok" : (d.face_detected ? "rejected" : "-"))
+				<< ", reproj: " << t->get_last_reprojection_error()
+				<< ", missed frames: " << missed_frames << ")" << std::endl;
 //#endif
 		}
-
-		cam->stop_camera();
-		this->logger->info("Stop camera {} capture", state.selected_camera);
 	}
 	catch (std::exception& ex) {
 		this->logger->error(ex.what());
+		camera_failed = true;
+		fail_reason = std::string("Camera error: ") + ex.what();
+	}
+
+	try
+	{
+		cam->stop_camera();
+	}
+	catch (std::exception& ex) {
+		this->logger->error(ex.what());
+	}
+	t->reset_state();
+	this->logger->info("Stop camera {} capture", state.selected_camera);
+
+	if (camera_failed)
+	{
+		// Sesja kończy się sama: kamera jest zwolniona, a Start można nacisnąć ponownie.
+		this->logger->error("Tracking stopped: {}", fail_reason);
+		run = false;
+		view->set_tracking_mode(false);
+		std::string msg = "Tracking stopped. " + fail_reason +
+			"\nCheck that the camera is connected and not used by another program, then press Start tracking again.";
+		view->show_message(msg.c_str(), MSG_SEVERITY::CRITICAL);
 	}
 }
 
@@ -320,7 +391,18 @@ void Presenter::send_data(double* buffer_data)
 	buffer_data[3] = state.yaw;   // Yaw
 	buffer_data[4] = state.pitch;   //Pitch
 	buffer_data[5] = state.roll;   //Roll
-	udp_sender->send_data(buffer_data);
+
+	if (!udp_sender)
+		return;
+
+	static int failed_sends = 0;
+	if (!udp_sender->send_data(buffer_data))
+	{
+		// Logujemy pierwszy błąd i potem co 300 kolejnych, żeby nie zapchać logu.
+		if (failed_sends % 300 == 0)
+			this->logger->error("UDP send failed (Winsock error {}), {} failures so far", udp_sender->last_error, failed_sends + 1);
+		failed_sends++;
+	}
 }
 
 void Presenter::toggle_tracking()
@@ -379,6 +461,9 @@ void Presenter::calibrate_face(IView& calibration_view)
 {
 	std::cout << "Calibration" << std::endl;
 	FaceData d = FaceData();
+	FaceData last_valid = FaceData();
+	int valid_frames = 0;
+	bool camera_error = false;
 
 	auto cam = all_cameras[state.selected_camera];
 
@@ -394,25 +479,42 @@ void Presenter::calibrate_face(IView& calibration_view)
 	{
 		cam->start_camera();
 		this->logger->info("Camera {} started capturing", state.selected_camera);
+		t->reset_state();
 
-		std::chrono::milliseconds frame_duration(1000 / state.video_fps);
+		std::chrono::milliseconds frame_duration(1000 / (std::max)(1, state.video_fps));
+		auto calibration_start = std::chrono::steady_clock::now();
 
-		for (int i=0; i < 10; i++)
+		// 10 klatek z kamery, najwyżej 5 sekund.
+		int frames = 0;
+		while (frames < 10 && std::chrono::steady_clock::now() - calibration_start < std::chrono::seconds(5))
 		{
 			auto loop_start_time = std::chrono::steady_clock::now();
-			cam->get_frame(video_tex_pixels.get());
+			if (!cam->get_frame(video_tex_pixels.get()))
+			{
+				QApplication::processEvents();
+				QThread::msleep(10);
+				continue;
+			}
+			frames++;
 			cv::Mat mat(cam->height, cam->width, CV_8UC3, video_tex_pixels.get());
 
 			t->predict(mat, d, this->filter);
 
-			if (d.face_detected)
+			if (d.face_detected && d.pose_valid)
 			{
-
-				paint_predictions(mat, d, color_blue, color_magenta);
+				valid_frames++;
+				std::copy(std::begin(d.landmark_coords), std::end(d.landmark_coords), std::begin(last_valid.landmark_coords));
+				for (int i = 0; i < 4; i++) last_valid.face_coords[i] = d.face_coords[i];
+				last_valid.face_detected = true;
+				last_valid.pose_valid = true;
 			}
 
-			cv::cvtColor(mat, mat, cv::COLOR_BGR2RGB);
-			calibration_view.paint_video_frame(mat);
+			cv::Mat preview = mat.clone();
+			if (d.face_detected)
+				paint_predictions(preview, d, color_blue, color_magenta);
+
+			cv::cvtColor(preview, preview, cv::COLOR_BGR2RGB);
+			calibration_view.paint_video_frame(preview);
 
 			QApplication::processEvents();
 
@@ -421,20 +523,44 @@ void Presenter::calibrate_face(IView& calibration_view)
 			if (loop_duration < frame_duration)
 				QThread::msleep((frame_duration - loop_duration).count());
 		}
+		if (frames == 0)
+			camera_error = true;
+	}
+	catch (std::exception& ex) {
+		this->logger->error(ex.what());
+		camera_error = true;
+	}
 
+	try
+	{
 		cam->stop_camera();
-		this->logger->info("Stop camera {} capture", state.selected_camera);
 	}
 	catch (std::exception& ex) {
 		this->logger->error(ex.what());
 	}
+	this->logger->info("Stop camera {} capture", state.selected_camera);
 
 	calibration_view.set_visible(false);
-	t->calibrate(d);
+
+	if (camera_error)
+	{
+		this->logger->error("Calibration failed: no images from the camera.");
+		view->show_message("Calibration failed: the camera did not deliver images.\nThe previous calibration is kept.", MSG_SEVERITY::CRITICAL);
+		return;
+	}
+	if (valid_frames == 0)
+	{
+		this->logger->error("Calibration failed: no frame with a valid face pose.");
+		view->show_message("Calibration failed: no face was found.\nSit straight, look at the camera and try again. The previous calibration is kept.", MSG_SEVERITY::CRITICAL);
+		return;
+	}
+
+	t->calibrate(last_valid);
+	t->reset_state();
 	TrackerMetadata tmetadata = t->get_model_config();
 	state.head_scale_x = tmetadata.head_width_scale;
 	save_prefs(state);
-	this->logger->info("Ended calibration.");
+	this->logger->info("Ended calibration ({} valid frames).", valid_frames);
 	view->show_message("Calibration ended! Face scale saved!", MSG_SEVERITY::NORMAL);
 }
 

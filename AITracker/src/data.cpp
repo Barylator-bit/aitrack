@@ -7,6 +7,7 @@ FaceData::FaceData():
 	translation = new double[3]{ 0,0,0 };
 	face_coords = new int[4]{ 0,0,0,0 };
 	face_detected = false;
+	pose_valid = false;
 }
 
 std::string FaceData::to_string()
