@@ -356,3 +356,10 @@ CMakeCache.txt
 CMakeFiles/
 /cmake-build-debug/
 cmake_install.cmake
+
+# Pliki generowane przez "cmake ." (CMake tu tylko pobiera zależności; build idzie z Camera.sln)
+AITrack.sln
+ALL_BUILD.vcxproj*
+ZERO_CHECK.vcxproj*
+Dependencies/
+PS3EYEDriver/

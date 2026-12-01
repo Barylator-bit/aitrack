@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-2022
     steps:
       - name: Checkout (z submodułami)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           submodules: recursive
 
@@ -23,7 +23,7 @@ jobs:
           cache: true
 
       - name: MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@v3
 
       # CMake tylko pobiera zależności do Dependencies/
       # (ONNX Runtime 1.4.0, OpenCV 4.6.0, libusb 1.0.23, PS3EYEDriver)
@@ -105,7 +105,7 @@ jobs:
           Get-ChildItem $out | Select-Object Name, Length
 
       - name: Upload artefaktu
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AITrack-windows-x64
           path: dist/AITrack
@@ -113,7 +113,7 @@ jobs:
       # Mały artefakt z samym AITrack.exe (ok. 0.7 MB) - gdy zmienia się tylko kod programu,
       # wystarczy pobrać ten i podmienić AITrack.exe w istniejącym folderze.
       - name: Upload samego exe
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: AITrack-tylko-exe
           path: dist/AITrack/AITrack.exe
