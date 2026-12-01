@@ -1,5 +1,6 @@
 #include "PositionSolver.h"
 #include <cmath>
+#include <iostream>
 #include <algorithm>
 #include <vector>
 
@@ -264,13 +265,16 @@ bool PositionSolver::solve_rotation(FaceData* face_data)
         if (std::fabs(tz) < 0.2 || std::fabs(tz) > 40.0 || std::fabs(tx) > 40.0 || std::fabs(ty) > 40.0)
             return false;
 
-        std::vector<cv::Point2f> projected;
+        // Typ wyniku musi odpowiadać typowi modelu 3D (double) - przy Point2f OpenCV rzuca wyjątek.
+        std::vector<cv::Point2d> projected;
         try
         {
             cv::projectPoints(mat3dcontour, rvec, tvec, this->camera_matrix, this->camera_distortion, projected);
         }
-        catch (const cv::Exception&)
+        catch (const cv::Exception& e)
         {
+            static bool reported = false;
+            if (!reported) { reported = true; std::cout << "[Solver] projectPoints failed: " << e.what() << std::endl; }
             return false;
         }
         if (projected.size() != contour_indices.size())
