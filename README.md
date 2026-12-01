@@ -33,7 +33,18 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 - Ships its own, correct `onnxruntime.dll` (previously the program could silently pick up the system copy bundled with Windows).
 - Smaller package (unused Qt graphics libraries removed).
 - Per-frame timing split into camera wait and computation (see *Diagnostics*).
-- Automated builds with GitHub Actions.
+- Automated builds with GitHub Actions (on the current Node 24 runtime).
+- Leftover CMake-generated project files and unused images removed from the repository.
+
+## In testing: stability update (branch `etap1-stabilnosc`)
+
+The next update is being tested and is not merged yet. Builds come from the same workflow, run on that branch.
+
+- Only a pose that passes checks is sent to OpenTrack: solvePnP must succeed, the values must be sensible and the face points must fit the 3D model. A rejected frame does not affect the next one.
+- Nothing is computed or sent when the camera delivers no new frame. After 3 seconds without images tracking stops with a message, and *Start* works again.
+- In the preview, face points turn **orange** when a pose was rejected (pink = sent to OpenTrack).
+- More robust UDP sender (Winsock error handling, sender correctly recreated after an IP/port change). The packet format is unchanged.
+- *Calibrate Face* uses only frames with a correctly detected face and keeps the previous calibration otherwise.
 
 ## Requirements
 
@@ -86,6 +97,8 @@ Every frame produces a line like:
 ```
 Iteration took: 95 ms  (camera: 80 ms, tracking: 14 ms, other: 1 ms, face: yes)
 ```
+
+Builds from the testing branch add `pose: ok / rejected`, `reproj` (how well the face points fit the 3D model, relative to face size; lower is better) and `missed frames` (frames the camera failed to deliver).
 
 - `camera` — waiting for the frame from the camera,
 - `tracking` — face detection, landmarks and pose calculation,
