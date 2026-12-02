@@ -3,6 +3,9 @@
 #include <string.h>
 #include <algorithm>
 #include <iterator>
+#include <cstdlib>
+#include <cstdio>
+#include <QColor>
 
 #include "presenter.h"
 #include "opencv2/opencv.hpp"
@@ -203,11 +206,51 @@ void Presenter::run_loop()
 	auto video_tex_pixels = std::make_unique<uint8_t[]>(video_frame_buff_size);
 
 
-	cv::Scalar color_blue(255, 0, 0);
-	cv::Scalar color_magenta(255, 0, 255);
-	cv::Scalar color_orange(0, 165, 255);   // punkty twarzy, gdy pozycja została odrzucona
+	// Kolory podglądu z Configuration (prefs.ini)
+	const cv::Scalar color_box = color_to_bgr(state.color_box, "#0A84FF");
+	const cv::Scalar color_points_ok = color_to_bgr(state.color_points_ok, "#30D158");
+	const cv::Scalar color_points_rejected = color_to_bgr(state.color_points_rejected, "#FFA500");
 
 	double buffer_data[6];
+
+	// Etap 2: podgląd odświeżany najwyżej ~15 razy na sekundę. Śledzenie i wysyłka do OpenTracka
+	// dalej idą z każdą klatką kamery - ograniczenie dotyczy tylko obrazka w oknie.
+	const std::chrono::milliseconds preview_interval(66);
+	auto last_preview_time = std::chrono::steady_clock::now() - preview_interval;
+
+	// Etap 2: diagnostyka raz na sekundę (średnie z ostatniej sekundy) zamiast linii przy każdej klatce.
+	// Linia na klatkę jak dawniej: zmienna środowiskowa AITRACK_DEBUG_FRAMES=1.
+	const bool per_frame_log = std::getenv("AITRACK_DEBUG_FRAMES") != nullptr;
+	struct Stats
+	{
+		int frames = 0, faces = 0, poses_ok = 0, poses_rejected = 0, previews = 0, missed = 0;
+		long long camera_ms = 0, tracking_ms = 0, other_ms = 0;
+		double reproj_sum = 0.0, reproj_max = 0.0;
+		int reproj_n = 0;
+	};
+	Stats stats;
+	auto stats_start = std::chrono::steady_clock::now();
+	auto flush_stats = [&](std::chrono::steady_clock::time_point now, bool force)
+	{
+		const double secs = std::chrono::duration<double>(now - stats_start).count();
+		if (!force && secs < 1.0)
+			return;
+		if (stats.frames > 0 || stats.missed > 0)
+		{
+			const int n = (std::max)(1, stats.frames);
+			char line[400];
+			std::snprintf(line, sizeof(line),
+				"[Stats] %.1f s: %.1f fps | camera %lld ms, tracking %lld ms, other %lld ms (avg) | face %d/%d, pose ok %d, rejected %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d",
+				secs, stats.frames / secs,
+				stats.camera_ms / n, stats.tracking_ms / n, stats.other_ms / n,
+				stats.faces, stats.frames, stats.poses_ok, stats.poses_rejected,
+				stats.reproj_n ? stats.reproj_sum / stats.reproj_n : -1.0, stats.reproj_n ? stats.reproj_max : -1.0,
+				stats.previews / secs, stats.missed);
+			std::cout << line << std::endl;
+		}
+		stats = Stats();
+		stats_start = now;
+	};
 
 	// Bez nowej klatki przez tyle czasu uznajemy kamerę za niedziałającą i kończymy sesję.
 	const std::chrono::milliseconds camera_timeout(3000);
@@ -243,6 +286,8 @@ void Presenter::run_loop()
 			{
 				// Brak nowej klatki: nie liczymy niczego na starym obrazie i nic nie wysyłamy.
 				missed_frames++;
+				stats.missed++;
+				flush_stats(camera_done_time, false);
 				if (camera_done_time - last_good_frame > camera_timeout)
 				{
 					camera_failed = true;
@@ -276,12 +321,14 @@ void Presenter::run_loop()
 				state_needs_reset = false;
 			}
 
-			if (paint)
+			if (paint && tracking_done_time - last_preview_time >= preview_interval)
 			{
+				last_preview_time = tracking_done_time;
+				stats.previews++;
 				// Podgląd rysujemy na kopii - obraz do obliczeń zostaje nienaruszony.
 				cv::Mat preview = mat.clone();
 				if (d.face_detected)
-					paint_predictions(preview, d, color_blue, pose_ok ? color_magenta : color_orange);
+					paint_predictions(preview, d, color_box, pose_ok ? color_points_ok : color_points_rejected);
 				cv::cvtColor(preview, preview, cv::COLOR_BGR2RGB);
 				this->view->paint_video_frame(preview);
 			}
@@ -299,14 +346,35 @@ void Presenter::run_loop()
 			auto camera_ms = std::chrono::duration_cast<std::chrono::milliseconds>(camera_done_time - loop_start_time).count();
 			auto tracking_ms = std::chrono::duration_cast<std::chrono::milliseconds>(tracking_done_time - camera_done_time).count();
 			auto other_ms = std::chrono::duration_cast<std::chrono::milliseconds>(loop_end_time - tracking_done_time).count();
-			std::cout << "Iteration took: " << (int)(loop_duration.count()) << " ms"
-				<< "  (camera: " << (int)camera_ms
-				<< " ms, tracking: " << (int)tracking_ms
-				<< " ms, other: " << (int)other_ms
-				<< " ms, face: " << (d.face_detected ? "yes" : "no")
-				<< ", pose: " << (pose_ok ? "ok" : (d.face_detected ? "rejected" : "-"))
-				<< ", reproj: " << t->get_last_reprojection_error()
-				<< ", missed frames: " << missed_frames << ")" << std::endl;
+			stats.frames++;
+			stats.camera_ms += camera_ms;
+			stats.tracking_ms += tracking_ms;
+			stats.other_ms += other_ms;
+			if (d.face_detected) stats.faces++;
+			if (pose_ok) stats.poses_ok++;
+			else if (d.face_detected) stats.poses_rejected++;
+			if (d.face_detected)
+			{
+				const double rp = t->get_last_reprojection_error();
+				if (rp >= 0.0)
+				{
+					stats.reproj_sum += rp;
+					stats.reproj_n++;
+					stats.reproj_max = (std::max)(stats.reproj_max, rp);
+				}
+			}
+
+			if (per_frame_log)
+				std::cout << "Iteration took: " << (int)(loop_duration.count()) << " ms"
+					<< "  (camera: " << (int)camera_ms
+					<< " ms, tracking: " << (int)tracking_ms
+					<< " ms, other: " << (int)other_ms
+					<< " ms, face: " << (d.face_detected ? "yes" : "no")
+					<< ", pose: " << (pose_ok ? "ok" : (d.face_detected ? "rejected" : "-"))
+					<< ", reproj: " << t->get_last_reprojection_error()
+					<< ", missed frames: " << missed_frames << ")" << '\n';
+
+			flush_stats(loop_end_time, false);
 //#endif
 		}
 	}
@@ -315,6 +383,8 @@ void Presenter::run_loop()
 		camera_failed = true;
 		fail_reason = std::string("Camera error: ") + ex.what();
 	}
+	flush_stats(std::chrono::steady_clock::now(), true);
+	std::cout.flush();
 
 	try
 	{
@@ -462,6 +532,9 @@ void Presenter::save_prefs(const ConfigData& data)
 	state.video_width = data.video_width;
 	state.autocheck_updates = data.autocheck_updates;
 	state.tracking_shortcut_enabled = data.tracking_shortcut_enabled;
+	state.color_box = data.color_box;
+	state.color_points_ok = data.color_points_ok;
+	state.color_points_rejected = data.color_points_rejected;
 
 	update_camera_params();
 
@@ -498,8 +571,8 @@ void Presenter::calibrate_face(IView& calibration_view)
 	int video_frame_buff_size = cam->width * cam->height * 3;
 	auto video_tex_pixels = std::make_unique<uint8_t[]>(video_frame_buff_size);
 
-	cv::Scalar color_blue(255, 0, 0);
-	cv::Scalar color_magenta(255, 0, 255);
+	const cv::Scalar color_box = color_to_bgr(state.color_box, "#0A84FF");
+	const cv::Scalar color_points_ok = color_to_bgr(state.color_points_ok, "#30D158");
 
 	this->logger->info("Starting calibration with camera {}", state.selected_camera);
 
@@ -539,7 +612,7 @@ void Presenter::calibrate_face(IView& calibration_view)
 
 			cv::Mat preview = mat.clone();
 			if (d.face_detected)
-				paint_predictions(preview, d, color_blue, color_magenta);
+				paint_predictions(preview, d, color_box, color_points_ok);
 
 			cv::cvtColor(preview, preview, cv::COLOR_BGR2RGB);
 			calibration_view.paint_video_frame(preview);
@@ -596,6 +669,15 @@ void Presenter::calibrate_face(IView& calibration_view)
 	save_prefs(state);
 	this->logger->info("Ended calibration ({} valid frames).", valid_frames);
 	view->show_message("Calibration ended! Face scale saved!", MSG_SEVERITY::NORMAL);
+}
+
+// "#RRGGBB" -> kolor OpenCV (kolejność B, G, R). Niepoprawny zapis -> kolor zapasowy.
+cv::Scalar Presenter::color_to_bgr(const std::string& hex, const char* fallback)
+{
+	QColor c(QString::fromStdString(hex));
+	if (!c.isValid())
+		c = QColor(fallback);
+	return cv::Scalar(c.blue(), c.green(), c.red());
 }
 
 void Presenter::restore_defaults()

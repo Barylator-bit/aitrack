@@ -11,6 +11,8 @@
 struct ConfigData
 {
 	std::string ip;
+	// Kolory podglądu "#RRGGBB": ramka twarzy, punkty (pozycja wysłana), punkty (pozycja odrzucona)
+	std::string color_box, color_points_ok, color_points_rejected;
 	int port;
 	int video_height;
 	int video_width;

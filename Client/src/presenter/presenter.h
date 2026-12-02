@@ -124,6 +124,7 @@ public:
 	void save_prefs(const ConfigData& data);
 	void calibrate_face(IView& view);
 	void restore_defaults();
+	static cv::Scalar color_to_bgr(const std::string& hex, const char* fallback);
 	void close_program();
 
 	//IUpdatesub

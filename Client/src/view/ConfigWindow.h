@@ -6,6 +6,8 @@
 #include <QLineEdit>
 #include <QCheckBox>
 #include <QShowEvent>
+#include <QPushButton>
+#include <QLabel>
 
 #include "ui_ConfigWindow.h"
 #include "i_view.h"
@@ -61,6 +63,12 @@ private:
 
 	QSpinBox *width_selector, *height_selector, *fps_selector;
 	QSlider *gain_slider, *exposure_slider;
+
+	// Kolory podglądu: przycisk z próbką koloru otwiera paletę; wartości "#RRGGBB"
+	QPushButton *btn_color_box{nullptr}, *btn_color_ok{nullptr}, *btn_color_rejected{nullptr};
+	std::string color_box, color_points_ok, color_points_rejected;
+	QPushButton* add_color_row(QWidget* parent, int y, const char* label, std::string* value, const char* tooltip);
+	static void paint_color_button(QPushButton* btn, const std::string& hex);
 
 
 

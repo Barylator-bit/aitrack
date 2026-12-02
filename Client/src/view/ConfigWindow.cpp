@@ -5,6 +5,9 @@
 #include <QUrl>
 #include <QPushButton>
 #include <QMessageBox>
+#include <QColorDialog>
+#include <QColor>
+#include <QLabel>
 
 #include "DarkTitleBar.h"
 
@@ -60,6 +63,16 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 		QDesktopServices::openUrl(QUrl("ms-settings:camera"));
 	});
 
+	// 2b) Kolory podglądu (w miejscu ukrytej sekcji jasności)
+	QLabel* colors_title = new QLabel(QString("Preview colors"), gp_box_camera_prefs);
+	colors_title->setGeometry(15, 215, 200, 20);
+	btn_color_box = add_color_row(gp_box_camera_prefs, 240, "Face box", &color_box,
+		"Color of the rectangle around the detected face.");
+	btn_color_ok = add_color_row(gp_box_camera_prefs, 275, "Points (sent)", &color_points_ok,
+		"Color of the face points when the pose is sent to OpenTrack.");
+	btn_color_rejected = add_color_row(gp_box_camera_prefs, 310, "Points (rejected)", &color_points_rejected,
+		"Color of the face points when the pose was rejected (not sent to OpenTrack).");
+
 	// 3) Automatyczne sprawdzanie aktualizacji - na razie wyłączone i ukryte.
 	check_auto_update->setChecked(false);
 	check_auto_update->hide();
@@ -109,6 +122,32 @@ void ConfigWindow::showEvent(QShowEvent* event)
 	QWidget::showEvent(event);
 }
 
+QPushButton* ConfigWindow::add_color_row(QWidget* parent, int y, const char* label, std::string* value, const char* tooltip)
+{
+	QLabel* l = new QLabel(QString(label), parent);
+	l->setGeometry(15, y, 115, 26);
+	QPushButton* b = new QPushButton(parent);
+	b->setGeometry(135, y, 80, 26);
+	b->setToolTip(QString(tooltip));
+	connect(b, &QPushButton::released, this, [this, b, value, label]() {
+		QColor picked = QColorDialog::getColor(QColor(QString::fromStdString(*value)), this, QString("Preview color: %1").arg(label));
+		if (picked.isValid())
+		{
+			*value = picked.name(QColor::HexRgb).toUpper().toStdString();
+			paint_color_button(b, *value);
+		}
+	});
+	return b;
+}
+
+void ConfigWindow::paint_color_button(QPushButton* btn, const std::string& hex)
+{
+	if (!btn) return;
+	btn->setText(QString());
+	btn->setStyleSheet(QString("QPushButton { background-color: %1; border: 1px solid #8a8a8a; border-radius: 4px; }"
+		"QPushButton:hover { border: 1px solid #ffffff; }").arg(QString::fromStdString(hex)));
+}
+
 void ConfigWindow::onCalibrateClick() {
 	calibration_window.show();
 }
@@ -155,6 +194,9 @@ ConfigData ConfigWindow::get_inputs()
 	conf.selected_model = cb_modelType->currentIndex();
 	conf.autocheck_updates = false;   // sprawdzanie aktualizacji wyłączone
 	conf.tracking_shortcut_enabled = check_enable_tracking_shortcut->isChecked();
+	conf.color_box = color_box;
+	conf.color_points_ok = color_points_ok;
+	conf.color_points_rejected = color_points_rejected;
 
 	if (conf.ip.length() == 0)
 		conf.ip = std::string("127.0.0.1"); /* default to loopback IPv4 on same computer */
@@ -187,6 +229,12 @@ void ConfigWindow::update_view_state(ConfigData conf)
 
 	check_auto_update->setChecked(false);
 	check_enable_tracking_shortcut->setChecked(conf.tracking_shortcut_enabled);
+	color_box = conf.color_box;
+	color_points_ok = conf.color_points_ok;
+	color_points_rejected = conf.color_points_rejected;
+	paint_color_button(btn_color_box, color_box);
+	paint_color_button(btn_color_ok, color_points_ok);
+	paint_color_button(btn_color_rejected, color_points_rejected);
 	check_stabilization_landmarks->setChecked(conf.use_landmark_stab);
 	distance_param->setText(QString::number(conf.prior_distance));
 	fov_param->setText(QString::number(conf.camera_fov));

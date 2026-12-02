@@ -2,6 +2,7 @@
 
 #include <QFileInfo>
 #include <iostream>
+#include <cctype>
 
 
 
@@ -32,6 +33,9 @@ ConfigData ConfigData::getGenericConfig()
 	conf.onnx_set_dynamic = true;
 	conf.onnx_dynamic = 0;
 	conf.head_scale_x = 1.0;
+	conf.color_box = "#0A84FF";
+	conf.color_points_ok = "#30D158";
+	conf.color_points_rejected = "#FFA500";
 	//conf.head_scale_y = 1.0;
 	//conf.head_scale_z = 1.0;
 
@@ -79,6 +83,9 @@ void ConfigMgr::updateConfig(const ConfigData& data)
 	//conf.setValue("head_3d_scale_y", data.head_scale_y);
 	//conf.setValue("head_3d_scale_z", data.head_scale_z);
 	conf.setValue("tracking_shortcut_enabled", data.tracking_shortcut_enabled);
+	conf.setValue("preview_color_box", data.color_box.data());
+	conf.setValue("preview_color_points_ok", data.color_points_ok.data());
+	conf.setValue("preview_color_points_rejected", data.color_points_rejected.data());
 
 }
 
@@ -113,6 +120,10 @@ ConfigData ConfigMgr::getConfig()
 	//c.head_scale_z = conf.value("head_3d_scale_z", 1.0).toDouble();
 	c.tracking_shortcut_enabled= conf.value("tracking_shortcut_enabled", false).toBool();
 
+	c.color_box = conf.value("preview_color_box", "#0A84FF").toString().toStdString();
+	c.color_points_ok = conf.value("preview_color_points_ok", "#30D158").toString().toStdString();
+	c.color_points_rejected = conf.value("preview_color_points_rejected", "#FFA500").toString().toStdString();
+
 	normalize(c);
 	return c;
 }
@@ -136,6 +147,15 @@ void ConfigMgr::normalize(ConfigData& c)
 	// Port 0 = domyślny 4242 (uzupełniany przy tworzeniu nadajnika UDP)
 	if (c.port < 0 || c.port > 65535) { fix("port"); c.port = 0; }
 	if (!(c.head_scale_x >= 0.5 && c.head_scale_x <= 2.0)) { fix("head_3d_scale_x"); c.head_scale_x = 1.0; }
+	auto valid_color = [](const std::string& s)
+	{
+		if (s.size() != 7 || s[0] != '#') return false;
+		for (size_t i = 1; i < 7; i++) if (!std::isxdigit((unsigned char)s[i])) return false;
+		return true;
+	};
+	if (!valid_color(c.color_box)) { fix("preview_color_box"); c.color_box = d.color_box; }
+	if (!valid_color(c.color_points_ok)) { fix("preview_color_points_ok"); c.color_points_ok = d.color_points_ok; }
+	if (!valid_color(c.color_points_rejected)) { fix("preview_color_points_rejected"); c.color_points_rejected = d.color_points_rejected; }
 	if (c.onnx_env_threads < 1 || c.onnx_env_threads > 64) c.onnx_env_threads = 1;
 	if (c.onnx_num_threads < 1 || c.onnx_num_threads > 64) c.onnx_num_threads = 1;
 	if (c.onnx_dynamic < 0 || c.onnx_dynamic > 1) c.onnx_dynamic = 0;

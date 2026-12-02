@@ -27,6 +27,7 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 **Interface**
 - **Dark theme** (including a dark title bar on Windows 10/11).
 - **Minimize to tray**: minimizing hides AITracker in the system tray. Click the icon to restore it; right-click for *Show*, *Start/Stop tracking* and *Quit*.
+- **Preview colors** in *Configuration* — pick the colors of the face box and of the face points (sent / rejected pose). Defaults: blue box, green points, orange for rejected poses.
 - **"Restore defaults"** button in *Configuration* — resets all settings, including the face calibration (asks for confirmation first).
 - **"Camera settings (Windows)"** button — quick access to brightness, contrast and camera reset.
 - Automatic update checks removed.
@@ -38,7 +39,8 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 - More robust UDP sender (Winsock error handling, sender correctly recreated after an IP/port change). The OpenTrack packet format is unchanged.
 - Ships its own, correct `onnxruntime.dll` (previously the program could silently pick up the system copy bundled with Windows).
 - Smaller package (unused Qt graphics libraries removed).
-- Per-frame timing split into camera wait and computation (see *Diagnostics*).
+- Diagnostics: a once-per-second summary of timings, pose checks and frame rate (see *Diagnostics*).
+- The preview is refreshed at most ~15 times per second; tracking and sending to OpenTrack still run on every camera frame.
 - Automated builds with GitHub Actions (on the current Node 24 runtime).
 - Leftover CMake-generated project files and unused images removed from the repository.
 
@@ -94,17 +96,27 @@ Run AITracker from a command prompt and save its output to a file:
 AITracker.exe > timings.txt
 ```
 
-Every frame produces a line like:
+Once per second AITracker writes a summary of the last second:
 
 ```
-Iteration took: 95 ms  (camera: 80 ms, tracking: 14 ms, other: 1 ms, face: yes)
+[Stats] 1.0 s: 29.8 fps | camera 19 ms, tracking 14 ms, other 1 ms (avg) | face 30/30, pose ok 30, rejected 0 | reproj avg 0.0130 max 0.0180 | preview 15.0 fps | missed 0
 ```
 
-Each line also shows `pose: ok / rejected`, `reproj` (how well the face points fit the 3D model, relative to face size; lower is better) and `missed frames` (frames the camera failed to deliver).
-
+- `fps` — frames processed per second (each one is tracked and, if the pose is valid, sent to OpenTrack),
 - `camera` — waiting for the frame from the camera,
 - `tracking` — face detection, landmarks and pose calculation,
-- `other` — preview and sending data to OpenTrack.
+- `other` — preview and sending data to OpenTrack,
+- `pose ok / rejected` — poses sent to OpenTrack / rejected by the checks,
+- `reproj` — how well the face points fit the 3D model, relative to face size (lower is better; above 0.06 the pose is rejected),
+- `preview` — how often the preview image is refreshed (at most ~15 per second; tracking itself is not limited),
+- `missed` — frames the camera failed to deliver.
+
+For a line per frame (as in earlier versions), set `AITRACK_DEBUG_FRAMES=1` before starting:
+
+```
+set AITRACK_DEBUG_FRAMES=1
+AITracker.exe > timings.txt
+```
 
 The `[Camera]` lines at the start show how the camera was opened (backend, resolution, pixel format, FPS).
 

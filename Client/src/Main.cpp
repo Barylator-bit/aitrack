@@ -102,6 +102,8 @@ int main(int argc, char *argv[])
     if (state.onnx_set_dynamic) {
         omp_set_dynamic(state.onnx_dynamic);
     }
+    // Ta wersja ONNX Runtime liczy na OpenMP - liczbę wątków ustawia prefs.ini (onnx_num_threads).
+    std::cout << "[ONNX] OpenMP threads: " << omp_get_max_threads() << std::endl;
 
     QApplication app(argc, argv);
     apply_dark_theme(app);
