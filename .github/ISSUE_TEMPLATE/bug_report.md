@@ -26,7 +26,7 @@ If applicable, add screenshots to help explain your problem.
 **Environment (please complete the following information):**
  - Operating system version (Windows 10+ Version number): 
  - Webcam model: 
- - AITrack version:
+ - AITracker version:
 
 **Additional context**
 Add any other context about the problem here.

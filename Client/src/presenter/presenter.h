@@ -123,6 +123,7 @@ public:
 	void toggle_tracking();
 	void save_prefs(const ConfigData& data);
 	void calibrate_face(IView& view);
+	void restore_defaults();
 	void close_program();
 
 	//IUpdatesub

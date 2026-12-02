@@ -4,6 +4,7 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QPushButton>
+#include <QMessageBox>
 
 #include "DarkTitleBar.h"
 
@@ -62,6 +63,24 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 	// 3) Automatyczne sprawdzanie aktualizacji - na razie wyłączone i ukryte.
 	check_auto_update->setChecked(false);
 	check_auto_update->hide();
+
+	// 4) Przywracanie ustawień fabrycznych - obok Apply (Apply zwężony).
+	btn_apply->setGeometry(190, 375, 360, 34);
+	QPushButton* btn_defaults = new QPushButton(QString("Restore defaults"), this);
+	btn_defaults->setGeometry(10, 375, 170, 34);
+	btn_defaults->setToolTip(QString("Restores factory settings, including the face calibration."));
+	connect(btn_defaults, &QPushButton::released, this, [this]() {
+		QMessageBox box(this);
+		box.setIcon(QMessageBox::Question);
+		box.setWindowTitle(QString("Restore defaults"));
+		box.setText(QString("Restore factory settings?\n\n"
+			"Camera, model, distance, FOV, OpenTrack address and the face calibration "
+			"will be reset. This cannot be undone."));
+		box.setStandardButtons(QMessageBox::Yes | QMessageBox::Cancel);
+		box.setDefaultButton(QMessageBox::Cancel);
+		if (box.exec() == QMessageBox::Yes && presenter != nullptr)
+			presenter->restore_defaults();   // zapisuje i odświeża pola (update_view_state)
+	});
 
 	// Ciemny pasek tytułu (Windows 10/11)
 	set_dark_title_bar(this);

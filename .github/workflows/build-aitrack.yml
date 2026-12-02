@@ -1,8 +1,19 @@
-name: Build AITrack (Windows)
+name: Build AITracker (Windows)
 
-# Uruchamiane ręcznie: zakładka Actions -> "Build AITrack (Windows)" -> Run workflow
+# Uruchamiane ręcznie: zakładka Actions -> "Build AITracker (Windows)" -> Run workflow
 on:
   workflow_dispatch:
+
+# Numeracja wersji: każdy udany build gałęzi master dostaje kolejny numer v2.101, v2.102, ...
+# Numer bierze się z tagów v2.NNN w repo (najwyższy + 1); po udanym buildzie master tag jest tworzony.
+# Buildy innych gałęzi dostają ten sam "następny" numer z dopiskiem gałęzi (np. v2.105-etap2) i nie tworzą tagu.
+permissions:
+  contents: write   # potrzebne do wypchnięcia tagu wersji
+
+# Dwa buildy master naraz dostałyby ten sam numer - kolejkujemy je.
+concurrency:
+  group: build-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -12,6 +23,28 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: recursive
+
+      - name: Numer wersji
+        id: ver
+        shell: pwsh
+        run: |
+          git fetch --tags --force --quiet
+          $nums = @(git tag --list "v2.*" | ForEach-Object { if ($_ -match '^v2\.(\d+)$') { [int]$Matches[1] } })
+          $last = 100
+          if ($nums.Count -gt 0) { $last = ($nums | Measure-Object -Maximum).Maximum }
+          $next = $last + 1
+          $tag = "v2.$next"
+          if ("${{ github.ref_name }}" -eq "master") {
+            $ver = $tag
+          } else {
+            $branch = ("${{ github.ref_name }}" -replace '[^A-Za-z0-9._-]', '-')
+            $ver = "$tag-$branch"
+          }
+          Write-Host "Wersja: $ver"
+          Set-Content -Encoding ascii Client\src\version.h "#pragma once`r`n`r`n// Set by the build workflow`r`n#define AITRACK_VERSION `"$ver`"`r`n"
+          Get-Content Client\src\version.h
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Qt 5.15.2 (MSVC 2019 x64)
         uses: jurplel/install-qt-action@v4
@@ -76,12 +109,12 @@ jobs:
       - name: Pakowanie (exe + modele + DLL + windeployqt)
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Recurse -Filter "AITrack.exe" |
+          $exe = Get-ChildItem -Recurse -Filter "AITracker.exe" |
                  Where-Object { $_.FullName -notmatch "Dependencies" } | Select-Object -First 1
-          if (-not $exe) { throw "Nie znaleziono AITrack.exe - sprawdz log builda" }
+          if (-not $exe) { throw "Nie znaleziono AITracker.exe - sprawdz log builda" }
           Write-Host "Znaleziono: $($exe.FullName)"
 
-          $out = "dist\AITrack"
+          $out = "dist\AITracker"
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item $exe.FullName $out
 
@@ -100,20 +133,29 @@ jobs:
           Copy-Item "Dependencies\onnxruntime\lib\onnxruntime.dll" $out -Force
 
           # DLL Qt
-          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-angle --no-compiler-runtime "$out\AITrack.exe"
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-angle --no-compiler-runtime "$out\AITracker.exe"
 
           Get-ChildItem $out | Select-Object Name, Length
 
       - name: Upload artefaktu
         uses: actions/upload-artifact@v6
         with:
-          name: AITrack-windows-x64
-          path: dist/AITrack
+          name: AITracker-${{ steps.ver.outputs.version }}-windows-x64
+          path: dist/AITracker
 
-      # Mały artefakt z samym AITrack.exe (ok. 0.7 MB) - gdy zmienia się tylko kod programu,
-      # wystarczy pobrać ten i podmienić AITrack.exe w istniejącym folderze.
+      # Mały artefakt z samym AITracker.exe (ok. 0.7 MB) - gdy zmienia się tylko kod programu,
+      # wystarczy pobrać ten i podmienić AITracker.exe w istniejącym folderze.
       - name: Upload samego exe
         uses: actions/upload-artifact@v6
         with:
-          name: AITrack-tylko-exe
-          path: dist/AITrack/AITrack.exe
+          name: AITracker-${{ steps.ver.outputs.version }}-tylko-exe
+          path: dist/AITracker/AITracker.exe
+
+      # Tag wersji tylko dla udanego buildu master (tag wskazuje zbudowany commit).
+      - name: Tag wersji (master)
+        if: github.ref_name == 'master'
+        shell: pwsh
+        run: |
+          git tag "${{ steps.ver.outputs.tag }}" "${{ github.sha }}"
+          git push origin "${{ steps.ver.outputs.tag }}"
+          Write-Host "Utworzono tag ${{ steps.ver.outputs.tag }}"

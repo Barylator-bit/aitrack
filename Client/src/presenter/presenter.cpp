@@ -598,6 +598,31 @@ void Presenter::calibrate_face(IView& calibration_view)
 	view->show_message("Calibration ended! Face scale saved!", MSG_SEVERITY::NORMAL);
 }
 
+void Presenter::restore_defaults()
+{
+	this->logger->info("Restoring factory settings");
+
+	ConfigData d = ConfigData::getGenericConfig();
+	// Dane o środowisku, nie ustawienia - zostają.
+	d.model_names = state.model_names;
+	d.num_cameras_detected = state.num_cameras_detected;
+	// Sprawdzanie aktualizacji jest wyłączone w tej wersji.
+	d.autocheck_updates = false;
+	// Jawne wartości zamiast "auto" (-1 / puste), żeby pola w oknie pokazywały to, co działa.
+	d.ip = "127.0.0.1";
+	d.port = 4242;
+	d.video_width = 640;
+	d.video_height = 480;
+	d.video_fps = 30;
+
+	// Kalibracja twarzy wraca do modelu standardowego.
+	// (save_prefs nie przepisuje skali, więc ustawiamy ją w stanie bezpośrednio;
+	// zmiana skali wymusza przebudowę solvera w init_tracker.)
+	state.head_scale_x = 1.0;
+
+	save_prefs(d);
+}
+
 void Presenter::sync_ui_inputs()
 {
 	this->view->update_view_state(state);

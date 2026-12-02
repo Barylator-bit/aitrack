@@ -41,7 +41,7 @@ protected:
 private:
 	Ui::ConfigWindow ui;
 
-	IPresenter* presenter;
+	IPresenter* presenter = nullptr;
 
 	HeadCalibrationWindow calibration_window;
 
