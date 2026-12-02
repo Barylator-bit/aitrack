@@ -4,6 +4,9 @@
 #include "../version.h"
 #include <iostream>
 #include <QMessageBox>
+#include <QApplication>
+#include <QTimer>
+#include <QStyle>
 
 
 WindowMain::WindowMain(QWidget *parent)
@@ -32,6 +35,8 @@ WindowMain::WindowMain(QWidget *parent)
 	connect(check_video_preview, SIGNAL(released()), this, SLOT(onSaveClick()));
 
 	statusBar()->setSizeGripEnabled(false);
+
+	setup_tray();
 }
 
 WindowMain::~WindowMain()
@@ -41,7 +46,92 @@ void WindowMain::closeEvent(QCloseEvent* event)
 {
 	// note: deleting nullptr has no effect
 	delete(this->toggle_tracking_shortcut);
+	this->toggle_tracking_shortcut = nullptr;
+	if (this->tray_icon)
+		this->tray_icon->hide();
 	this->presenter->close_program();
+	// Okno może być schowane w zasobniku, a program nie kończy się sam po zamknięciu
+	// ostatniego okna (setQuitOnLastWindowClosed(false)) - kończymy go jawnie.
+	QApplication::quit();
+}
+
+
+// --- Zasobnik systemowy (tray) ---
+
+void WindowMain::setup_tray()
+{
+	if (!QSystemTrayIcon::isSystemTrayAvailable())
+	{
+		std::cout << "[Tray] System tray not available" << std::endl;
+		return;
+	}
+
+	// Bez tego zamknięcie okienka z komunikatem przy oknie schowanym w zasobniku
+	// zakończyłoby cały program (Qt uznałby je za ostatnie widoczne okno).
+	QApplication::setQuitOnLastWindowClosed(false);
+
+	QIcon icon = this->windowIcon();
+	if (icon.isNull())
+		icon = style()->standardIcon(QStyle::SP_ComputerIcon);
+
+	tray_menu = new QMenu(this);
+	tray_act_show = tray_menu->addAction("Show AITracker");
+	tray_act_track = tray_menu->addAction("Start tracking");
+	tray_menu->addSeparator();
+	tray_act_quit = tray_menu->addAction("Quit");
+
+	connect(tray_act_show, &QAction::triggered, this, [this]() { restore_from_tray(); });
+	connect(tray_act_track, &QAction::triggered, this, [this]() { onTrackClick(); });
+	connect(tray_act_quit, &QAction::triggered, this, [this]() { this->close(); });
+
+	tray_icon = new QSystemTrayIcon(icon, this);
+	tray_icon->setToolTip(QString("AITracker %1").arg(AITRACK_VERSION));
+	tray_icon->setContextMenu(tray_menu);
+	connect(tray_icon, &QSystemTrayIcon::activated, this, &WindowMain::onTrayActivated);
+	tray_icon->show();
+}
+
+void WindowMain::changeEvent(QEvent* event)
+{
+	QMainWindow::changeEvent(event);
+
+	if (event->type() == QEvent::WindowStateChange && tray_icon && isMinimized())
+	{
+		// Chowamy okno dopiero po zakończeniu obsługi zdarzenia minimalizacji.
+		QTimer::singleShot(0, this, [this]() {
+			if (!isMinimized())
+				return;
+			hide();
+			if (!tray_hint_shown)
+			{
+				tray_hint_shown = true;
+				tray_icon->showMessage("AITracker",
+					"AITracker is still running in the tray. Click the icon to restore it.",
+					QSystemTrayIcon::Information, 3000);
+			}
+		});
+	}
+}
+
+void WindowMain::restore_from_tray()
+{
+	showNormal();
+	raise();
+	activateWindow();
+}
+
+void WindowMain::onTrayActivated(QSystemTrayIcon::ActivationReason reason)
+{
+	// Tylko pojedyncze kliknięcie (Windows wysyła Trigger także przed DoubleClick).
+	if (reason == QSystemTrayIcon::Trigger)
+	{
+		if (isVisible() && !isMinimized())
+		{
+			showMinimized();   // drugie kliknięcie chowa okno z powrotem
+		}
+		else
+			restore_from_tray();
+	}
 }
 
 
@@ -79,11 +169,15 @@ void WindowMain::set_tracking_mode(bool is_tracking)
 	{
 		// Change button name to "stop"
 		btn_track->setText("Stop tracking");
+		if (tray_act_track) tray_act_track->setText("Stop tracking");
+		if (tray_icon) tray_icon->setToolTip(QString("AITracker %1 - tracking").arg(AITRACK_VERSION));
 	}
 	else
 	{
 		// Change button name to "start"
 		btn_track->setText("Start tracking");
+		if (tray_act_track) tray_act_track->setText("Start tracking");
+		if (tray_icon) tray_icon->setToolTip(QString("AITracker %1").arg(AITRACK_VERSION));
 
 		// Remove background from label
 		tracking_frame->setPixmap(QPixmap());
@@ -144,6 +238,7 @@ void WindowMain::show_message(const char* msg, MSG_SEVERITY severity)
 void WindowMain::set_enabled(bool enabled)
 {
 	btn_track->setEnabled(enabled);
+	if (tray_act_track) tray_act_track->setEnabled(enabled);
 
 	conf_win->set_enabled(enabled);
 }
