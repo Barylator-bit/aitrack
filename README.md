@@ -23,6 +23,9 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 - **Fixed face calibration** ("Calibrate Face"): in the original it did not measure the user's face, and the result was not kept after a restart.
 - Fixed selection of the face closest to the centre of the frame (when several people are in view).
 - Safeguards against crashes when the face is at the edge of the frame or the camera returns an empty frame.
+- **Only checked poses go to OpenTrack**: solvePnP must succeed, the values must be sensible and the face points must fit the 3D model. A rejected frame does not affect the next one; in the preview its face points turn **orange** (pink = sent).
+- Nothing is computed or sent when the camera delivers no new frame. After 3 seconds without images tracking stops with a message, and *Start* works again.
+- *Calibrate Face* uses only frames with a correctly detected face and keeps the previous calibration otherwise.
 
 **Interface**
 - **Dark theme** (including a dark title bar on Windows 10/11).
@@ -30,21 +33,12 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 - Automatic update checks removed.
 
 **Under the hood**
+- More robust UDP sender (Winsock error handling, sender correctly recreated after an IP/port change). The OpenTrack packet format is unchanged.
 - Ships its own, correct `onnxruntime.dll` (previously the program could silently pick up the system copy bundled with Windows).
 - Smaller package (unused Qt graphics libraries removed).
 - Per-frame timing split into camera wait and computation (see *Diagnostics*).
 - Automated builds with GitHub Actions (on the current Node 24 runtime).
 - Leftover CMake-generated project files and unused images removed from the repository.
-
-## In testing: stability update (branch `etap1-stabilnosc`)
-
-The next update is being tested and is not merged yet. Builds come from the same workflow, run on that branch.
-
-- Only a pose that passes checks is sent to OpenTrack: solvePnP must succeed, the values must be sensible and the face points must fit the 3D model. A rejected frame does not affect the next one.
-- Nothing is computed or sent when the camera delivers no new frame. After 3 seconds without images tracking stops with a message, and *Start* works again.
-- In the preview, face points turn **orange** when a pose was rejected (pink = sent to OpenTrack).
-- More robust UDP sender (Winsock error handling, sender correctly recreated after an IP/port change). The packet format is unchanged.
-- *Calibrate Face* uses only frames with a correctly detected face and keeps the previous calibration otherwise.
 
 ## Requirements
 
@@ -98,7 +92,7 @@ Every frame produces a line like:
 Iteration took: 95 ms  (camera: 80 ms, tracking: 14 ms, other: 1 ms, face: yes)
 ```
 
-Builds from the testing branch add `pose: ok / rejected`, `reproj` (how well the face points fit the 3D model, relative to face size; lower is better) and `missed frames` (frames the camera failed to deliver).
+Each line also shows `pose: ok / rejected`, `reproj` (how well the face points fit the 3D model, relative to face size; lower is better) and `missed frames` (frames the camera failed to deliver).
 
 - `camera` — waiting for the frame from the camera,
 - `tracking` — face detection, landmarks and pose calculation,
@@ -121,7 +115,7 @@ Locally: Visual Studio 2022 (MSVC v143), Qt 5.15.2 (msvc2019_64) with Qt Visual 
 
 ## Known limitations
 
-- **Alpha** version — the tracking changes are still being tested.
+- **Alpha** version — tested in a 2-hour MSFS 2024 flight; the pose-rejection threshold is still being tuned.
 - Manual brightness/exposure control from inside AITracker has been disabled (camera drivers remembered bad values); use the Windows camera settings instead.
 - Windows only.
 
