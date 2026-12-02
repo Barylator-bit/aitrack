@@ -67,7 +67,9 @@ StandardTracker::StandardTracker(std::unique_ptr<PositionSolver>&& solver, std::
 
 StandardTracker::~StandardTracker()
 {
-    session_lm->release();
+    // Sesję zwalnia unique_ptr. (W oryginale session_lm->release() tylko odłączało
+    // wskaźnik od obiektu, więc każda przebudowa trackera zostawiała sesję ONNX w pamięci.)
+    session_lm.reset();
 }
 
 void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter)

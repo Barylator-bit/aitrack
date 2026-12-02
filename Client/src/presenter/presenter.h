@@ -23,6 +23,17 @@ private:
 	std::unique_ptr<UDPSender> udp_sender;
 	std::unique_ptr<TrackerFactory> tracker_factory;
 	std::unique_ptr<TrackerWrapper> t;
+
+	// Parametry, z którymi zbudowano bieżący tracker (geometria solvera).
+	// Zmiana któregokolwiek wymaga przebudowy, nie tylko zmiana modelu.
+	struct TrackerGeometry
+	{
+		int camera = -1, width = 0, height = 0;
+		double fov = 0.0, scale_x = 0.0;
+	} built_geometry;
+
+	// Sprawdza tracker przed startem/kalibracją; przy błędzie pokazuje komunikat.
+	bool tracker_ready();
 	std::vector<std::shared_ptr<Camera>> all_cameras;
 	std::shared_ptr<spdlog::logger> logger;
 

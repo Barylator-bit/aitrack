@@ -14,7 +14,7 @@
 */
 struct TrackerMetadata {
 	// Face width ratio with respect to the standard 3d face
-	float head_width_scale;
+	float head_width_scale = 1.0f;
 };
 
 class ITracker

@@ -90,6 +90,12 @@ Presenter::Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, s
 		this->view->set_enabled(false);
 		this->view->show_message("There was a problem initializing the tracker. Check the models folder and restart the program.", MSG_SEVERITY::CRITICAL);
 	}
+	else if (!this->t->is_valid())
+	{
+		// Start pozostaje zablokowany przez tracker_ready(); okno konfiguracji działa,
+		// więc można wybrać inny model.
+		this->view->show_message((this->t->error + "\nCheck the models folder or choose another model in Configuration.").c_str(), MSG_SEVERITY::CRITICAL);
+	}
 
 	// Sprawdzanie aktualizacji wyłączone w v1.0-alpha (kod UpdateChecker zostaje w projekcie,
 	// żeby łatwo go przywrócić).
@@ -130,49 +136,61 @@ void Presenter::init_tracker(int type)
 {
 	TRACKER_TYPE newtype = tracker_factory->get_type(type);
 
-	if (t != nullptr)
+	TrackerGeometry g;
+	g.camera = state.selected_camera;
+	g.width = all_cameras[state.selected_camera]->width;
+	g.height = all_cameras[state.selected_camera]->height;
+	g.fov = state.camera_fov;
+	g.scale_x = state.head_scale_x;
+
+	// Przebudowa przy zmianie modelu ORAZ przy zmianie geometrii (kamera, rozdzielczość,
+	// FOV, skala głowy). W oryginale przy tym samym modelu zmieniała się tylko odległość,
+	// a solver dalej liczył z macierzą kamery dla starej rozdzielczości i FOV.
+	const bool geometry_changed =
+		g.camera != built_geometry.camera || g.width != built_geometry.width ||
+		g.height != built_geometry.height || g.fov != built_geometry.fov ||
+		g.scale_x != built_geometry.scale_x;
+
+	if (t == nullptr || newtype != t->get_type() || geometry_changed || !t->is_valid())
 	{
-		if (newtype != t->get_type())
+		if (t != nullptr)
 		{
-#ifdef _DEBUG
-			std::cout << "Resetting old tracker" << std::endl;
-#endif
-			this->logger->info("Rebuilding tracker with new parameters");
+			this->logger->info("Rebuilding tracker (model or camera geometry changed)");
 			this->t.reset(nullptr);
-
-			std::cout << "Scale_X: " << state.head_scale_x << "Scale_Y: " << state.head_scale_y << std::endl;
-
-			this->t = tracker_factory->
-				buildTracker(all_cameras[state.selected_camera]->width,
-							 all_cameras[state.selected_camera]->height,
-							 (float)state.prior_distance,
-							 this->state.camera_fov,
-							 tracker_factory->get_type(type),
-							 state.head_scale_x,
-							 1,//state.head_scale_y,
-							 1//state.head_scale_z
-				);
 		}
 		else
-		{
-			this->t->update_distance_param((float)(this->state.prior_distance));
-		}
-	}
-	else
-	{
-		this->logger->info("Building Tracker with selected camera: {}", state.selected_camera);
-		this->t = tracker_factory->buildTracker(all_cameras[state.selected_camera]->width,
-			all_cameras[state.selected_camera]->height,
+			this->logger->info("Building Tracker with selected camera: {}", state.selected_camera);
+
+		this->t = tracker_factory->buildTracker(g.width, g.height,
 			(float)state.prior_distance,
-			this->state.camera_fov,
-			tracker_factory->get_type(type),
-			state.head_scale_x,
+			(float)g.fov,
+			newtype,
+			(float)g.scale_x,
 			1,//state.head_scale_y,
 			1//state.head_scale_z
 		);
+		built_geometry = g;
+
+		if (!t->is_valid())
+			this->logger->error("Tracker could not be built: {}", t->error);
+		else
+			this->logger->info("Tracker initialized. {}x{}, FOV {}, scale {}", g.width, g.height, g.fov, g.scale_x);
+	}
+	else
+	{
+		this->t->update_distance_param((float)(this->state.prior_distance));
 	}
 	state.selected_model = type;
-	this->logger->info("Tracker initialized.");
+}
+
+bool Presenter::tracker_ready()
+{
+	if (t != nullptr && t->is_valid())
+		return true;
+	std::string msg = (t != nullptr && !t->error.empty()) ? t->error : std::string("The tracker is not initialized.");
+	msg += "\nCheck the models folder or choose another model in Configuration.";
+	this->view->show_message(msg.c_str(), MSG_SEVERITY::CRITICAL);
+	return false;
 }
 
 void Presenter::run_loop()
@@ -407,6 +425,8 @@ void Presenter::send_data(double* buffer_data)
 
 void Presenter::toggle_tracking()
 {
+	if (!run && !tracker_ready())
+		return;
 	run = !run;
 	view->set_tracking_mode(run);
 	if (run)
@@ -460,7 +480,15 @@ void Presenter::save_prefs(const ConfigData& data)
 void Presenter::calibrate_face(IView& calibration_view)
 {
 	std::cout << "Calibration" << std::endl;
+	if (!tracker_ready())
+	{
+		calibration_view.set_visible(false);
+		return;
+	}
 	FaceData d = FaceData();
+	// Suma punktów twarzy z poprawnych klatek - kalibracja liczy z ich średniej,
+	// a nie z jednej klatki.
+	std::vector<double> lm_sum(66 * 2, 0.0);
 	FaceData last_valid = FaceData();
 	int valid_frames = 0;
 	bool camera_error = false;
@@ -503,7 +531,7 @@ void Presenter::calibrate_face(IView& calibration_view)
 			if (d.face_detected && d.pose_valid)
 			{
 				valid_frames++;
-				std::copy(std::begin(d.landmark_coords), std::end(d.landmark_coords), std::begin(last_valid.landmark_coords));
+				for (int i = 0; i < 66 * 2; i++) lm_sum[i] += d.landmark_coords[i];
 				for (int i = 0; i < 4; i++) last_valid.face_coords[i] = d.face_coords[i];
 				last_valid.face_detected = true;
 				last_valid.pose_valid = true;
@@ -548,17 +576,23 @@ void Presenter::calibrate_face(IView& calibration_view)
 		view->show_message("Calibration failed: the camera did not deliver images.\nThe previous calibration is kept.", MSG_SEVERITY::CRITICAL);
 		return;
 	}
-	if (valid_frames == 0)
+	const int min_valid_frames = 3;
+	if (valid_frames < min_valid_frames)
 	{
 		this->logger->error("Calibration failed: no frame with a valid face pose.");
 		view->show_message("Calibration failed: no face was found.\nSit straight, look at the camera and try again. The previous calibration is kept.", MSG_SEVERITY::CRITICAL);
 		return;
 	}
 
+	for (int i = 0; i < 66 * 2; i++)
+		last_valid.landmark_coords[i] = (float)(lm_sum[i] / valid_frames);
+
 	t->calibrate(last_valid);
 	t->reset_state();
 	TrackerMetadata tmetadata = t->get_model_config();
 	state.head_scale_x = tmetadata.head_width_scale;
+	// Solver ma już nową skalę - nie przebudowujemy go z tego powodu w save_prefs.
+	built_geometry.scale_x = state.head_scale_x;
 	save_prefs(state);
 	this->logger->info("Ended calibration ({} valid frames).", valid_frames);
 	view->show_message("Calibration ended! Face scale saved!", MSG_SEVERITY::NORMAL);

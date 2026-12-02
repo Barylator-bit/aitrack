@@ -2,6 +2,8 @@
 
 #include <codecvt>
 #include <locale>
+#include <fstream>
+#include <iostream>
 #include "model.h"
 
 #include "TrackerWrapper.h"
@@ -45,6 +47,23 @@ std::unique_ptr<TrackerWrapper> TrackerFactory::buildTracker(
 		break;
 	}
 
+	// Brakujący plik modelu: czytelny komunikat zamiast cichej awarii.
+	std::string missing;
+	for (const std::string& p : { detect_path, landmark_path })
+	{
+		std::ifstream f(p, std::ios::binary);
+		if (!f.good())
+			missing += (missing.empty() ? "" : ", ") + p;
+	}
+	if (!missing.empty())
+	{
+		auto w = std::make_unique<TrackerWrapper>(std::unique_ptr<ITracker>(), type);
+		w->error = "Model file not found: " + missing;
+		std::cout << "[Tracker] " << w->error << std::endl;
+		return w;
+	}
+
+	std::string build_error;
 	std::wstring detect_wstr = std::wstring_convert<std::codecvt_utf8<wchar_t>>().from_bytes(detect_path);
 	std::wstring landmark_wstr = std::wstring_convert<std::codecvt_utf8<wchar_t>>().from_bytes(landmark_path);
 
@@ -64,15 +83,17 @@ std::unique_ptr<TrackerWrapper> TrackerFactory::buildTracker(
 			t = std::make_unique<StandardTracker>(std::move(solver), detect_wstr, landmark_wstr);
 		}
 	}
-	catch (std::exception e)
+	catch (const std::exception& e)
 	{
-#ifdef _DEBUG
-		std::cout << "PROBLEM BUILDING TRACKER:" << e.what() << std::endl;
-#endif
+		std::cout << "[Tracker] Problem building tracker: " << e.what() << std::endl;
+		build_error = std::string("Could not load the model: ") + e.what();
 		t.reset(nullptr);
 	}
 
-	return std::make_unique<TrackerWrapper>(std::move(t), type);
+	auto wrapper = std::make_unique<TrackerWrapper>(std::move(t), type);
+	if (!wrapper->is_valid())
+		wrapper->error = build_error.empty() ? std::string("Could not load the model.") : build_error;
+	return wrapper;
 }
 
 
