@@ -15,7 +15,7 @@ AITracker 2.0 detects your face in the webcam image, finds its key points (eyes,
 
 The original project has not been updated for years. This fork fixes bugs, adds diagnostics and refreshes the look.
 
-## What's new in v2.0-alpha (compared to the original AITrack 0.7.1)
+## What's new in AITracker 2 (compared to the original AITrack 0.7.1)
 
 **Tracking**
 - **One Euro filter** instead of a simple moving average for "Landmark stabilization" — suppresses jitter more when your head is still, while adding less lag to fast movements.
@@ -31,6 +31,7 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 **Interface**
 - **Dark theme** (including a dark title bar on Windows 10/11).
 - **Minimize to tray**: minimizing hides AITracker in the system tray. Click the icon to restore it; right-click for *Show*, *Start/Stop tracking* and *Quit*.
+- **"Restore defaults"** button in *Configuration* — resets all settings, including the face calibration (asks for confirmation first).
 - **"Camera settings (Windows)"** button — quick access to brightness, contrast and camera reset.
 - Automatic update checks removed.
 
@@ -58,10 +59,14 @@ Ready-to-run packages are under **[Actions](../../actions)** → latest successf
 
 | Artifact | Contents | When to download |
 |---|---|---|
-| `AITrack-windows-x64` | full program (exe, libraries, models) | first install |
-| `AITrack-tylko-exe` | `AITrack.exe` only (< 1 MB) | updates — replace the exe in your existing folder |
+| `AITrack-v2.NNN-windows-x64` | full program (exe, libraries, models) | first install |
+| `AITrack-v2.NNN-tylko-exe` | `AITrack.exe` only (< 1 MB) | updates — replace the exe in your existing folder |
 
 Extract to any folder and run `AITrack.exe`. No installation needed.
+
+### Version numbers
+
+Every successful build of the `master` branch gets the next version number — **v2.101, v2.102, v2.103, …** — shown in the window title and in the artifact names, and marked with a matching git tag. Test builds of other branches carry the upcoming number plus the branch name (e.g. `v2.105-etap2`) and do not use up a number.
 
 ## Quick start with OpenTrack
 

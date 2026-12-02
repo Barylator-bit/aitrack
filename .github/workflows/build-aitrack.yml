@@ -4,6 +4,17 @@ name: Build AITrack (Windows)
 on:
   workflow_dispatch:
 
+# Numeracja wersji: każdy udany build gałęzi master dostaje kolejny numer v2.101, v2.102, ...
+# Numer bierze się z tagów v2.NNN w repo (najwyższy + 1); po udanym buildzie master tag jest tworzony.
+# Buildy innych gałęzi dostają ten sam "następny" numer z dopiskiem gałęzi (np. v2.105-etap2) i nie tworzą tagu.
+permissions:
+  contents: write   # potrzebne do wypchnięcia tagu wersji
+
+# Dwa buildy master naraz dostałyby ten sam numer - kolejkujemy je.
+concurrency:
+  group: build-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-2022
@@ -12,6 +23,28 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: recursive
+
+      - name: Numer wersji
+        id: ver
+        shell: pwsh
+        run: |
+          git fetch --tags --force --quiet
+          $nums = @(git tag --list "v2.*" | ForEach-Object { if ($_ -match '^v2\.(\d+)$') { [int]$Matches[1] } })
+          $last = 100
+          if ($nums.Count -gt 0) { $last = ($nums | Measure-Object -Maximum).Maximum }
+          $next = $last + 1
+          $tag = "v2.$next"
+          if ("${{ github.ref_name }}" -eq "master") {
+            $ver = $tag
+          } else {
+            $branch = ("${{ github.ref_name }}" -replace '[^A-Za-z0-9._-]', '-')
+            $ver = "$tag-$branch"
+          }
+          Write-Host "Wersja: $ver"
+          Set-Content -Encoding ascii Client\src\version.h "#pragma once`r`n`r`n// Set by the build workflow`r`n#define AITRACK_VERSION `"$ver`"`r`n"
+          Get-Content Client\src\version.h
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Qt 5.15.2 (MSVC 2019 x64)
         uses: jurplel/install-qt-action@v4
@@ -107,7 +140,7 @@ jobs:
       - name: Upload artefaktu
         uses: actions/upload-artifact@v6
         with:
-          name: AITrack-windows-x64
+          name: AITrack-${{ steps.ver.outputs.version }}-windows-x64
           path: dist/AITrack
 
       # Mały artefakt z samym AITrack.exe (ok. 0.7 MB) - gdy zmienia się tylko kod programu,
@@ -115,5 +148,14 @@ jobs:
       - name: Upload samego exe
         uses: actions/upload-artifact@v6
         with:
-          name: AITrack-tylko-exe
+          name: AITrack-${{ steps.ver.outputs.version }}-tylko-exe
           path: dist/AITrack/AITrack.exe
+
+      # Tag wersji tylko dla udanego buildu master (tag wskazuje zbudowany commit).
+      - name: Tag wersji (master)
+        if: github.ref_name == 'master'
+        shell: pwsh
+        run: |
+          git tag "${{ steps.ver.outputs.tag }}" "${{ github.sha }}"
+          git push origin "${{ steps.ver.outputs.tag }}"
+          Write-Host "Utworzono tag ${{ steps.ver.outputs.tag }}"
