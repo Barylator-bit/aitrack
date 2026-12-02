@@ -25,14 +25,19 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 - Safeguards against crashes when the face is at the edge of the frame or the camera returns an empty frame.
 - **Only checked poses go to OpenTrack**: solvePnP must succeed, the values must be sensible and the face points must fit the 3D model. A rejected frame does not affect the next one; in the preview its face points turn **orange** (pink = sent).
 - Nothing is computed or sent when the camera delivers no new frame. After 3 seconds without images tracking stops with a message, and *Start* works again.
-- *Calibrate Face* uses only frames with a correctly detected face and keeps the previous calibration otherwise.
+- *Calibrate Face* averages several frames with a correctly detected face (at least 3) and keeps the previous calibration otherwise.
+- Changing the camera, resolution or FOV takes effect immediately — the pose solver is rebuilt (previously it kept the old camera geometry until a restart).
 
 **Interface**
 - **Dark theme** (including a dark title bar on Windows 10/11).
+- **Minimize to tray**: minimizing hides AITracker in the system tray. Click the icon to restore it; right-click for *Show*, *Start/Stop tracking* and *Quit*.
 - **"Camera settings (Windows)"** button — quick access to brightness, contrast and camera reset.
 - Automatic update checks removed.
 
 **Under the hood**
+- Clear message when a model file is missing; *Start* and calibration are blocked until another model is chosen.
+- `prefs.ini`: out-of-range values are replaced with defaults, and the ONNX thread settings are actually read.
+- The ONNX model session is freed when the model changes (it used to stay in memory).
 - More robust UDP sender (Winsock error handling, sender correctly recreated after an IP/port change). The OpenTrack packet format is unchanged.
 - Ships its own, correct `onnxruntime.dll` (previously the program could silently pick up the system copy bundled with Windows).
 - Smaller package (unused Qt graphics libraries removed).
@@ -115,7 +120,7 @@ Locally: Visual Studio 2022 (MSVC v143), Qt 5.15.2 (msvc2019_64) with Qt Visual 
 
 ## Known limitations
 
-- **Alpha** version — tested in a 2-hour MSFS 2024 flight; the pose-rejection threshold is still being tuned.
+- **Alpha** version — tested in MSFS 2024 flights; the pose-rejection threshold is still being tuned.
 - Manual brightness/exposure control from inside AITracker has been disabled (camera drivers remembered bad values); use the Windows camera settings instead.
 - Windows only.
 
