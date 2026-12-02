@@ -55,14 +55,16 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 
 ## Download
 
-Ready-to-run packages are under **[Actions](../../actions)** → latest successful "Build AITrack (Windows)" run → **Artifacts**:
+Ready-to-run packages are under **[Actions](../../actions)** → latest successful "Build AITracker (Windows)" run → **Artifacts**:
 
 | Artifact | Contents | When to download |
 |---|---|---|
-| `AITrack-v2.NNN-windows-x64` | full program (exe, libraries, models) | first install |
-| `AITrack-v2.NNN-tylko-exe` | `AITrack.exe` only (< 1 MB) | updates — replace the exe in your existing folder |
+| `AITracker-v2.NNN-windows-x64` | full program (exe, libraries, models) | first install |
+| `AITracker-v2.NNN-tylko-exe` | `AITracker.exe` only (< 1 MB) | updates — replace the exe in your existing folder |
 
-Extract to any folder and run `AITrack.exe`. No installation needed.
+Extract to any folder and run `AITracker.exe`. No installation needed.
+
+Upgrading from a build older than v2.101? The program file is now called `AITracker.exe` (previously `AITrack.exe`) — delete the old `AITrack.exe` and update any shortcuts. Settings (`prefs.ini`) and your OpenTrack profile stay as they are.
 
 ### Version numbers
 
@@ -93,7 +95,7 @@ Every successful build of the `master` branch gets the next version number — *
 Run AITracker from a command prompt and save its output to a file:
 
 ```
-AITrack.exe > timings.txt
+AITracker.exe > timings.txt
 ```
 
 Every frame produces a line like:
@@ -114,12 +116,12 @@ For experiments, a different camera access method can be chosen with the `AITRAC
 
 ```
 set AITRACK_CAM=msmf
-AITrack.exe > timings.txt
+AITracker.exe > timings.txt
 ```
 
 ## Building from source
 
-The project is built automatically by GitHub Actions (`.github/workflows/build-aitrack.yml`): **Actions** → **Build AITrack (Windows)** → **Run workflow**.
+The project is built automatically by GitHub Actions (`.github/workflows/build-aitrack.yml`): **Actions** → **Build AITracker (Windows)** → **Run workflow**.
 
 Locally: Visual Studio 2022 (MSVC v143), Qt 5.15.2 (msvc2019_64) with Qt Visual Studio Tools, run `cmake .` to download dependencies (OpenCV 4.6.0, libusb, PS3EYEDriver; ONNX Runtime 1.4.0 comes from NuGet), then build `Camera.sln` in *Release x64*. The exact steps are in the workflow file.
 

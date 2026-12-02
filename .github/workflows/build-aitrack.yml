@@ -1,6 +1,6 @@
-name: Build AITrack (Windows)
+name: Build AITracker (Windows)
 
-# Uruchamiane ręcznie: zakładka Actions -> "Build AITrack (Windows)" -> Run workflow
+# Uruchamiane ręcznie: zakładka Actions -> "Build AITracker (Windows)" -> Run workflow
 on:
   workflow_dispatch:
 
@@ -109,12 +109,12 @@ jobs:
       - name: Pakowanie (exe + modele + DLL + windeployqt)
         shell: pwsh
         run: |
-          $exe = Get-ChildItem -Recurse -Filter "AITrack.exe" |
+          $exe = Get-ChildItem -Recurse -Filter "AITracker.exe" |
                  Where-Object { $_.FullName -notmatch "Dependencies" } | Select-Object -First 1
-          if (-not $exe) { throw "Nie znaleziono AITrack.exe - sprawdz log builda" }
+          if (-not $exe) { throw "Nie znaleziono AITracker.exe - sprawdz log builda" }
           Write-Host "Znaleziono: $($exe.FullName)"
 
-          $out = "dist\AITrack"
+          $out = "dist\AITracker"
           New-Item -ItemType Directory -Force $out | Out-Null
           Copy-Item $exe.FullName $out
 
@@ -133,23 +133,23 @@ jobs:
           Copy-Item "Dependencies\onnxruntime\lib\onnxruntime.dll" $out -Force
 
           # DLL Qt
-          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-angle --no-compiler-runtime "$out\AITrack.exe"
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-angle --no-compiler-runtime "$out\AITracker.exe"
 
           Get-ChildItem $out | Select-Object Name, Length
 
       - name: Upload artefaktu
         uses: actions/upload-artifact@v6
         with:
-          name: AITrack-${{ steps.ver.outputs.version }}-windows-x64
-          path: dist/AITrack
+          name: AITracker-${{ steps.ver.outputs.version }}-windows-x64
+          path: dist/AITracker
 
-      # Mały artefakt z samym AITrack.exe (ok. 0.7 MB) - gdy zmienia się tylko kod programu,
-      # wystarczy pobrać ten i podmienić AITrack.exe w istniejącym folderze.
+      # Mały artefakt z samym AITracker.exe (ok. 0.7 MB) - gdy zmienia się tylko kod programu,
+      # wystarczy pobrać ten i podmienić AITracker.exe w istniejącym folderze.
       - name: Upload samego exe
         uses: actions/upload-artifact@v6
         with:
-          name: AITrack-${{ steps.ver.outputs.version }}-tylko-exe
-          path: dist/AITrack/AITrack.exe
+          name: AITracker-${{ steps.ver.outputs.version }}-tylko-exe
+          path: dist/AITracker/AITracker.exe
 
       # Tag wersji tylko dla udanego buildu master (tag wskazuje zbudowany commit).
       - name: Tag wersji (master)
