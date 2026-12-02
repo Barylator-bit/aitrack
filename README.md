@@ -2,10 +2,6 @@
   <img src="Images/banner.png" alt="AITracker 2.0 — webcam head tracking for OpenTrack">
 </p>
 
-<p align="center">
-  Head tracking with an ordinary webcam — no markers, no extra hardware.<br>
-  An actively maintained fork of <a href="https://github.com/AIRLegend/aitrack">AIRLegend/aitrack</a> (v0.7.1).
-</p>
 
 ---
 
