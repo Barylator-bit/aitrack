@@ -42,7 +42,9 @@ public:
 	// Mean reprojection error of the last attempt, relative to the face size in the image (-1 = none yet).
 	double last_reprojection_error = -1.0;
 	// Poses with a larger relative reprojection error are rejected.
-	double max_reprojection_error = 0.25;
+	// Próg z pomiarów (czasy_1A/1B, ~1400 dobrych klatek): 99,9% klatek < 0.04,
+	// maksimum 0.07 tuż przed zgubieniem twarzy na krawędzi kadru.
+	double max_reprojection_error = 0.06;
 	virtual void set_prior_pitch(float new_pitch);
 	virtual void set_prior_yaw(float new_yaw);
 	virtual void set_prior_distance(float new_distance);
