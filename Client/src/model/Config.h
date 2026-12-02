@@ -53,6 +53,7 @@ public:
 	ConfigMgr(std::string ini_path);
 	void updateConfig(const ConfigData& data);
 	ConfigData getConfig();
+	static void normalize(ConfigData& c);
 
 private:
 	QSettings conf;

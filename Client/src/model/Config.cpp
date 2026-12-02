@@ -1,6 +1,7 @@
 #include "Config.h"
 
 #include <QFileInfo>
+#include <iostream>
 
 
 
@@ -98,17 +99,45 @@ ConfigData ConfigMgr::getConfig()
 	c.cam_exposure= conf.value("cam_exposure", -1).toInt();
 	c.cam_gain = conf.value("cam_gain", -1).toInt();
 	c.autocheck_updates = conf.value("autocheck_updates", 1).toBool();
-	c.onnx_set_env_threads = conf.value("set_env_threads", true).toBool();
-	c.onnx_env_threads = conf.value("env_threads", 1).toInt();
-	c.onnx_set_num_threads = conf.value("set_num_threads", true).toBool();
-	c.onnx_num_threads = conf.value("num_threads", 1).toInt();
-	c.onnx_set_dynamic = conf.value("set_dynamic", true).toBool();
-	c.onnx_dynamic = conf.value("dynamic", 0).toInt();
+	// Klucze wątków ONNX: zapis zawsze był pod "onnx_*", a odczyt pod innymi nazwami
+	// (set_env_threads itd.), więc zmiany w prefs.ini nie działały. Czytamy "onnx_*",
+	// a stare nazwy zostają jako zapasowe.
+	c.onnx_set_env_threads = conf.value("onnx_set_env_threads", conf.value("set_env_threads", true)).toBool();
+	c.onnx_env_threads = conf.value("onnx_env_threads", conf.value("env_threads", 1)).toInt();
+	c.onnx_set_num_threads = conf.value("onnx_set_num_threads", conf.value("set_num_threads", true)).toBool();
+	c.onnx_num_threads = conf.value("onnx_num_threads", conf.value("num_threads", 1)).toInt();
+	c.onnx_set_dynamic = conf.value("onnx_set_dynamic", conf.value("set_dynamic", true)).toBool();
+	c.onnx_dynamic = conf.value("onnx_dynamic", conf.value("dynamic", 0)).toInt();
 	c.head_scale_x = conf.value("head_3d_scale_x", 1.0).toDouble();
 	//c.head_scale_y = conf.value("head_3d_scale_y", 1.0).toDouble();
 	//c.head_scale_z = conf.value("head_3d_scale_z", 1.0).toDouble();
 	c.tracking_shortcut_enabled= conf.value("tracking_shortcut_enabled", false).toBool();
 
+	normalize(c);
 	return c;
+}
+
+// Poprawia wartości spoza sensownego zakresu (stare lub ręcznie edytowane prefs.ini),
+// zamiast przekazywać je dalej do kamery, solvera i nadajnika UDP.
+void ConfigMgr::normalize(ConfigData& c)
+{
+	const ConfigData d = ConfigData::getGenericConfig();
+	auto fix = [](const char* name) { std::cout << "[Config] Invalid " << name << " in prefs.ini, using default" << std::endl; };
+
+	if (c.selected_camera < 0) { fix("selected_camera"); c.selected_camera = 0; }
+	if (c.selected_model < 0 || c.selected_model > 3) { fix("model"); c.selected_model = d.selected_model; }
+	if (c.video_fps < 1 || c.video_fps > 240) { fix("fps"); c.video_fps = d.video_fps; }
+	// -1 = rozdzielczość natywna kamery
+	if (c.video_width == 0 || c.video_width < -1 || c.video_width > 7680) { fix("video_width"); c.video_width = 640; }
+	if (c.video_height == 0 || c.video_height < -1 || c.video_height > 4320) { fix("video_height"); c.video_height = 480; }
+	if (!(c.camera_fov >= 10.0 && c.camera_fov <= 179.0)) { fix("camera_fov"); c.camera_fov = d.camera_fov; }
+	// Odległość w metrach; 0 dawało solverowi punkt startowy w samej kamerze.
+	if (!(c.prior_distance > 0.05 && c.prior_distance <= 5.0)) { fix("prior_distance"); c.prior_distance = d.prior_distance; }
+	// Port 0 = domyślny 4242 (uzupełniany przy tworzeniu nadajnika UDP)
+	if (c.port < 0 || c.port > 65535) { fix("port"); c.port = 0; }
+	if (!(c.head_scale_x >= 0.5 && c.head_scale_x <= 2.0)) { fix("head_3d_scale_x"); c.head_scale_x = 1.0; }
+	if (c.onnx_env_threads < 1 || c.onnx_env_threads > 64) c.onnx_env_threads = 1;
+	if (c.onnx_num_threads < 1 || c.onnx_num_threads > 64) c.onnx_num_threads = 1;
+	if (c.onnx_dynamic < 0 || c.onnx_dynamic > 1) c.onnx_dynamic = 0;
 }
 

@@ -40,5 +40,10 @@ public:
 	// Relative reprojection error of the last pose attempt (-1 = none), for diagnostics.
 	double get_last_reprojection_error();
 	TrackerMetadata get_model_config();
+
+	// false = model nie został zbudowany (np. brak pliku w folderze models)
+	bool is_valid() const { return model != nullptr; }
+	// Opis błędu budowania (pusty, gdy wszystko w porządku)
+	std::string error;
 };
 

@@ -4,6 +4,10 @@
 
 #include <QtWidgets/QMainWindow>
 #include <QImage>
+#include <QSystemTrayIcon>
+#include <QMenu>
+#include <QAction>
+#include <QEvent>
 
 
 #include "opencv2/opencv.hpp"
@@ -26,6 +30,12 @@ public:
 	~WindowMain();
 	IPresenter *presenter;
 	void closeEvent(QCloseEvent* event) override;
+
+protected:
+	// Minimalizacja chowa okno do zasobnika systemowego (tray).
+	void changeEvent(QEvent* event) override;
+
+public:
 
 	//Iview stuff
 	void connect_presenter(IPresenter* presenter);
@@ -59,6 +69,14 @@ private:
 
 	ConfigWindow *conf_win;
 
+	// Zasobnik systemowy (tray)
+	QSystemTrayIcon *tray_icon{nullptr};
+	QMenu *tray_menu{nullptr};
+	QAction *tray_act_show{nullptr}, *tray_act_track{nullptr}, *tray_act_quit{nullptr};
+	bool tray_hint_shown = false;
+	void setup_tray();
+	void restore_from_tray();
+
 	/**
 	* Compacting the window to the content.
 	*/
@@ -73,4 +91,5 @@ private slots:
 	void onTrackClick();
 	void onSaveClick();
 	void onConfigClick();
+	void onTrayActivated(QSystemTrayIcon::ActivationReason reason);
 };
