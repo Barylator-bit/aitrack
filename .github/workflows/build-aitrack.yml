@@ -113,6 +113,58 @@ jobs:
           Get-Content "selftest.txt"
           if ($p.ExitCode -ne 0) { throw "Self-test failed (exit code $($p.ExitCode))" }
 
+      # Instalator Windows (Inno Setup) z tej samej paczki co wersja portable.
+      # Biblioteki VC++ pobierane od Microsoftu; sprawdzany podpis cyfrowy Microsoft (plik zmienia się z aktualizacjami, więc nie przypinamy SHA256).
+      - name: Instalator (Inno Setup)
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $num = "${{ steps.ver.outputs.tag }}".TrimStart('v')
+          $redist = Join-Path $PWD "dist\vc_redist.x64.exe"
+          Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $redist -UseBasicParsing
+          $sig = Get-AuthenticodeSignature $redist
+          Write-Host "vc_redist: $((Get-Item $redist).Length) bytes, signature $($sig.Status), $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "vc_redist.x64.exe is not validly signed by Microsoft"
+          }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Host "Inno Setup not found - installing with Chocolatey"
+            choco install innosetup -y --no-progress | Out-Null
+          }
+          & $iscc /Qp "/DAppVersion=$ver" "/DNumVersion=$num" "/DSourceDir=$PWD\dist\AITracker" "/DOutputDir=$PWD\dist" "/DVCRedist=$redist" "installer\AITracker.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          Get-Item "dist\AITracker-$ver-setup.exe" | Select-Object Name, Length
+
+      # Automatyczny test instalatora: cicha instalacja -> --self-test zainstalowanego programu -> deinstalacja.
+      - name: Test instalatora
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          $dir = Join-Path $env:RUNNER_TEMP "AITrackerInstall"
+          $p = Start-Process "dist\AITracker-$ver-setup.exe" -Wait -PassThru -ArgumentList `
+               "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/LOG=`"$env:RUNNER_TEMP\setup.log`""
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 40; throw "Setup failed ($($p.ExitCode))" }
+          if (-not (Test-Path "$dir\AITracker.exe")) { throw "AITracker.exe not installed" }
+          Write-Host "Installed to $dir"
+
+          $t = Start-Process "$dir\AITracker.exe" -ArgumentList "--self-test" -WorkingDirectory $dir `
+               -RedirectStandardOutput "$env:RUNNER_TEMP\selftest_installed.txt" -NoNewWindow -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\selftest_installed.txt"
+          if ($t.ExitCode -ne 0) { throw "Self-test of installed program failed ($($t.ExitCode))" }
+
+          $u = Start-Process "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          # Deinstalator kopiuje się do TEMP i kończy właściwą pracę po chwili
+          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $dir) { Get-ChildItem $dir -Recurse | Select-Object FullName; throw "Uninstall left files in $dir" }
+          Write-Host "Uninstall OK (exit code $($u.ExitCode)), folder removed"
+
+      - name: Upload instalatora
+        uses: actions/upload-artifact@v6
+        with:
+          name: AITracker-${{ steps.ver.outputs.version }}-setup
+          path: dist/AITracker-${{ steps.ver.outputs.version }}-setup.exe
+
       - name: Upload artefaktu
         uses: actions/upload-artifact@v6
         with:

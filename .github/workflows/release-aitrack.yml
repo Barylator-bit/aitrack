@@ -67,9 +67,17 @@ jobs:
           echo "Build run: $RUN_ID"
           gh run download "$RUN_ID" -R "$REPO" -n "$NAME" -D "dist/AITracker-$VER"
           test -f "dist/AITracker-$VER/AITracker.exe"
+          SETUP="AITracker-$VER-setup"
+          SETUP_RUN=$(gh api "repos/$REPO/actions/artifacts?name=$SETUP&per_page=1" -q '.artifacts[0].workflow_run.id // empty')
+          if [ -z "$SETUP_RUN" ]; then
+            echo "::error::Artifact $SETUP not found"; exit 1
+          fi
+          gh run download "$SETUP_RUN" -R "$REPO" -n "$SETUP" -D dist
+          test -f "dist/$SETUP.exe"
           cd dist
           zip -qr "$NAME.zip" "AITracker-$VER"
-          sha256sum "$NAME.zip" > "$NAME.zip.sha256"
+          sha256sum "$NAME.zip" "$SETUP.exe" > "AITracker-$VER-SHA256.txt"
+          cat "AITracker-$VER-SHA256.txt"
           ls -l
 
       - name: Lista zmian
@@ -79,8 +87,11 @@ jobs:
           {
             echo "## AITracker $VER"
             echo
-            echo "Extract the ZIP to any folder and run \`AITracker.exe\`. Settings (\`prefs.ini\`) can be copied over from a previous version."
-            echo "Upgrading with the exe only? Replace \`AITracker.exe\` in your existing folder."
+            echo "**Installer:** \`AITracker-$VER-setup.exe\` — installs for the current user (no admin rights needed), adds a Start menu entry and an uninstaller. Installing a newer version keeps your settings and calibration."
+            echo
+            echo "**Portable:** \`AITracker-$VER-windows-x64.zip\` — extract to any folder and run \`AITracker.exe\`. Settings (\`prefs.ini\`) can be copied over from a previous version."
+            echo
+            echo "Windows may show *Windows protected your PC* (the files are not code-signed): click *More info* → *Run anyway*."
             echo
             if [ -n "$PREV" ]; then
               echo "### Changes since $PREV"
@@ -90,7 +101,10 @@ jobs:
               git log --no-merges --format='- %s' -20 "$VER"
             fi
             echo
-            echo "SHA256 of the ZIP: \`$(cut -d' ' -f1 dist/AITracker-$VER-windows-x64.zip.sha256)\`"
+            echo "SHA256 checksums:"
+            echo '```'
+            cat "dist/AITracker-$VER-SHA256.txt"
+            echo '```'
           } > notes.md
           cat notes.md
 
@@ -99,5 +113,5 @@ jobs:
           VER="${{ steps.ver.outputs.version }}"
           gh release create "$VER" -R "$REPO" --draft --verify-tag \
             --title "AITracker $VER" --notes-file notes.md \
-            "dist/AITracker-$VER-windows-x64.zip" "dist/AITracker-$VER-windows-x64.zip.sha256"
+            "dist/AITracker-$VER-setup.exe" "dist/AITracker-$VER-windows-x64.zip" "dist/AITracker-$VER-SHA256.txt"
           echo "Draft release created for $VER - publish it on GitHub when ready."

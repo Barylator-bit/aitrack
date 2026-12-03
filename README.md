@@ -57,10 +57,15 @@ Published versions (if any) are under **[Releases](../../releases)**. Every buil
 
 | Artifact | Contents | When to download |
 |---|---|---|
-| `AITracker-v2.NNN-windows-x64` | full program (exe, libraries, models) | first install |
+| `AITracker-v2.NNN-setup` | Windows installer (`AITracker-v2.NNN-setup.exe`) | easiest install / update |
+| `AITracker-v2.NNN-windows-x64` | portable program (exe, libraries, models) | no installation, run from any folder |
 | `AITracker-v2.NNN-tylko-exe` | `AITracker.exe` only (< 1 MB) | updates — replace the exe in your existing folder |
 
-Extract to any folder and run `AITracker.exe`. No installation needed.
+**Installer:** run `AITracker-v2.NNN-setup.exe`. It installs for the current user into `%LOCALAPPDATA%\Programs\AITracker` (no administrator rights needed), adds a Start menu entry (and optionally a desktop shortcut) and an uninstaller in *Settings → Apps*. If the Microsoft Visual C++ 2015–2022 runtime is missing, the installer adds it (Windows asks for permission). Installing a newer version over an older one keeps your settings and face calibration; uninstalling removes them.
+
+**Portable:** extract the ZIP to any folder and run `AITracker.exe`. Requires the Microsoft Visual C++ 2015–2022 x64 runtime (already present on most PCs).
+
+The files are not code-signed, so Windows may show *Windows protected your PC* — click *More info* → *Run anyway*.
 
 Upgrading from a build older than v2.101? The program file is now called `AITracker.exe` (previously `AITrack.exe`) — delete the old `AITrack.exe` and update any shortcuts. Settings (`prefs.ini`) and your OpenTrack profile stay as they are.
 
