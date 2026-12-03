@@ -215,7 +215,10 @@ void Presenter::run_loop()
 
 	// Etap 2: podgląd odświeżany najwyżej ~15 razy na sekundę. Śledzenie i wysyłka do OpenTracka
 	// dalej idą z każdą klatką kamery - ograniczenie dotyczy tylko obrazka w oknie.
-	const std::chrono::milliseconds preview_interval(66);
+	// Próg 55 ms (nie 66): przy kamerze ~15 kl/s klatki przychodzą co ~66 ms z wahaniami,
+	// a próg równy odstępowi gubił co drugą klatkę podglądu (pomiar czasy_2: 7.5 zamiast 15).
+	// Przy 30 kl/s wychodzi co druga klatka (15/s), przy 15 kl/s i mniej - każda.
+	const std::chrono::milliseconds preview_interval(55);
 	auto last_preview_time = std::chrono::steady_clock::now() - preview_interval;
 
 	// Etap 2: diagnostyka raz na sekundę (średnie z ostatniej sekundy) zamiast linii przy każdej klatce.
