@@ -32,7 +32,7 @@ $packages = @(
         Name   = 'ONNX Runtime 1.4.0 (NuGet Microsoft.ML.OnnxRuntime)'
         Url    = 'https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.4.0'
         File   = 'microsoft.ml.onnxruntime.1.4.0.nupkg'
-        Sha256 = 'PIN_ME'
+        Sha256 = '125a38d94d9c35f582896d2cae17150cbff41e45f12711b42e3211c3e05b4c80'
     }
 )
 
