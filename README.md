@@ -53,7 +53,7 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 
 ## Download
 
-Ready-to-run packages are under **[Actions](../../actions)** → latest successful "Build AITracker (Windows)" run → **Artifacts**:
+Published versions (if any) are under **[Releases](../../releases)**. Every build is also available under **[Actions](../../actions)** → latest successful "Build AITracker (Windows)" run → **Artifacts**:
 
 | Artifact | Contents | When to download |
 |---|---|---|
@@ -131,7 +131,16 @@ AITracker.exe > timings.txt
 
 The project is built automatically by GitHub Actions (`.github/workflows/build-aitrack.yml`): **Actions** → **Build AITracker (Windows)** → **Run workflow**.
 
-Locally: Visual Studio 2022 (MSVC v143), Qt 5.15.2 (msvc2019_64) with Qt Visual Studio Tools, run `cmake .` to download dependencies (OpenCV 4.6.0, libusb, PS3EYEDriver; ONNX Runtime 1.4.0 comes from NuGet), then build `Camera.sln` in *Release x64*. The exact steps are in the workflow file.
+Locally: Visual Studio 2022 (MSVC v143) and Qt 5.15.2 (msvc2019_64). Qt Visual Studio Tools are not needed — the project uses the `QtMsBuild` folder from this repository.
+
+1. `git clone --recursive` (spdlog is a submodule).
+2. In PowerShell: `.\scripts\get-dependencies.ps1` — downloads OpenCV 4.6.0, libusb 1.0.23 and ONNX Runtime 1.4.0 into `Dependencies\` and verifies each file's SHA256 checksum (needs 7-Zip).
+3. Build `Camera.sln` in *Release x64* with `/p:QtInstall=<path to Qt 5.15.2 msvc2019_64>`.
+4. Check the result without a camera: `AITracker.exe --self-test` loads every model, runs it on test images and checks the 48-byte OpenTrack packet (exit code 0 = OK). GitHub Actions runs this after every build.
+
+### Releases
+
+**Actions** → **Release AITracker (draft)** → *Run workflow* with a version (e.g. `v2.103`) prepares a **draft** release with the ZIP of that build and its SHA256 checksum. Nothing is public until the draft is published on GitHub. Pushing a tag `release-v2.NNN` does the same.
 
 ## Known limitations
 

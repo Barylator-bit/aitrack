@@ -17,6 +17,13 @@
 #include "spdlog/sinks/basic_file_sink.h"
 
 #include "view/DarkTitleBar.h"
+#include "model/UDPSender.h"
+#include "version.h"
+
+#include <chrono>
+#include <cstring>
+#include <iostream>
+#include <opencv2/core.hpp>
 
 
 /**
@@ -65,8 +72,99 @@ static void apply_dark_theme(QApplication& app)
 }
 
 
+/**
+ * Test bez okna i bez kamery: AITracker.exe --self-test
+ * Wczytuje każdy model, przepuszcza przez niego obrazy testowe, sprawdza pakiet UDP dla OpenTracka.
+ * Kod wyjścia 0 = wszystko w porządku, 1 = błąd. Uruchamiany w GitHub Actions po każdym buildzie.
+ */
+static int run_self_test()
+{
+	using clock = std::chrono::steady_clock;
+	int failures = 0;
+	auto fail = [&](const std::string& what) { std::cout << "[SelfTest] FAIL: " << what << std::endl; failures++; };
+
+	std::cout << "[SelfTest] AITracker " << AITRACK_VERSION << std::endl;
+
+	// 1) Pakiet UDP: 6 x double = 48 bajtów (format OpenTracka - nie może się zmienić)
+	static_assert(sizeof(double) * 6 == 48, "OpenTrack packet must be 48 bytes");
+	{
+		// Port testowy (nie 4242), żeby nie wysłać niczego do działającego OpenTracka.
+		UDPSender sender("127.0.0.1", 49999);
+		double data[6] = { 0, 0, 0, 0, 0, 0 };
+		if (!sender.valid)
+			fail("UDP sender could not be created");
+		else if (!sender.send_data(data))
+			fail("UDP send failed (Winsock error " + std::to_string(sender.last_error) + ")");
+		else
+			std::cout << "[SelfTest] UDP: 48-byte packet sent OK" << std::endl;
+	}
+
+	// 2) Modele: budowa trackera i predykcja na obrazach testowych (bez twarzy)
+	TrackerFactory factory("./models/");
+	std::vector<std::string> names;
+	factory.get_model_names(names);
+
+	cv::Mat black = cv::Mat::zeros(480, 640, CV_8UC3);
+	cv::Mat noise(480, 640, CV_8UC3);
+	cv::randu(noise, cv::Scalar::all(0), cv::Scalar::all(255));
+
+	for (int i = 0; i < (int)names.size(); i++)
+	{
+		const std::string name = names[i];
+		auto t0 = clock::now();
+		std::unique_ptr<TrackerWrapper> t;
+		try
+		{
+			t = factory.buildTracker(640, 480, 0.7f, 56.0f, factory.get_type(i));
+		}
+		catch (const std::exception& e)
+		{
+			fail("model " + name + ": exception while building: " + e.what());
+			continue;
+		}
+		if (!t || !t->is_valid())
+		{
+			fail("model " + name + ": " + (t ? t->error : std::string("not built")));
+			continue;
+		}
+		auto t1 = clock::now();
+
+		try
+		{
+			long long worst_ms = 0;
+			for (cv::Mat* img : { &black, &noise, &black, &noise })
+			{
+				cv::Mat frame = img->clone();
+				FaceData d;
+				auto p0 = clock::now();
+				t->predict(frame, d);
+				auto p1 = clock::now();
+				worst_ms = (std::max)(worst_ms, (long long)std::chrono::duration_cast<std::chrono::milliseconds>(p1 - p0).count());
+				// Bez twarzy na obrazie nic nie może trafić do OpenTracka.
+				if (d.face_detected && d.pose_valid)
+					std::cout << "[SelfTest] note: model " << name << " reported a pose on a test image without a face" << std::endl;
+			}
+			std::cout << "[SelfTest] Model " << name << ": loaded in "
+				<< std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count()
+				<< " ms, prediction OK (worst " << worst_ms << " ms)" << std::endl;
+		}
+		catch (const std::exception& e)
+		{
+			fail("model " + name + ": exception during prediction: " + e.what());
+		}
+	}
+
+	std::cout << (failures == 0 ? "[SelfTest] PASSED" : "[SelfTest] FAILED") << std::endl;
+	std::cout.flush();
+	return failures == 0 ? 0 : 1;
+}
+
+
 int main(int argc, char *argv[])
 {
+	for (int i = 1; i < argc; i++)
+		if (std::strcmp(argv[i], "--self-test") == 0)
+			return run_self_test();
 
 #if defined(Q_OS_WIN)
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);

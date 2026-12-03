@@ -1,0 +1,103 @@
+name: Release AITracker (draft)
+
+# Przygotowuje SZKIC wydania w zakładce Releases z gotowym ZIP-em zbudowanej wersji.
+# Szkic nie jest publiczny - publikuje go dopiero właściciel repo przyciskiem "Publish release".
+#
+# Uruchomienie:
+#   a) Actions -> "Release AITracker (draft)" -> Run workflow -> wpisz wersję, np. v2.103
+#   b) albo wypchnięcie tagu release-v2.NNN (np. release-v2.103) wskazującego ten sam commit co v2.NNN
+#
+# Nie buduje programu ponownie: bierze artefakt AITracker-v2.NNN-windows-x64 z udanego buildu master
+# (artefakty żyją 90 dni - starszą wersję trzeba zbudować ponownie).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g. v2.103)'
+        required: true
+  push:
+    tags:
+      - 'release-v2.*'
+
+permissions:
+  contents: write   # tworzenie szkicu wydania
+  actions: read     # pobranie artefaktu z innego przebiegu
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout (pełna historia, do listy zmian)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Wersja
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VER="${{ github.event.inputs.version }}"
+          else
+            VER="${GITHUB_REF_NAME#release-}"
+          fi
+          if ! [[ "$VER" =~ ^v2\.[0-9]+$ ]]; then
+            echo "::error::Version must look like v2.103 (got '$VER')"; exit 1
+          fi
+          git fetch --tags --force --quiet
+          if ! git rev-parse -q --verify "refs/tags/$VER" >/dev/null; then
+            echo "::error::Tag $VER does not exist - build master first"; exit 1
+          fi
+          if gh release view "$VER" -R "$REPO" >/dev/null 2>&1; then
+            echo "::error::A release for $VER already exists"; exit 1
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Wersja: $VER ($(git rev-parse --short "$VER"))"
+
+      - name: Artefakt z buildu
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          NAME="AITracker-$VER-windows-x64"
+          RUN_ID=$(gh api "repos/$REPO/actions/artifacts?name=$NAME&per_page=1" -q '.artifacts[0].workflow_run.id // empty')
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::Artifact $NAME not found (expired after 90 days or never built)"; exit 1
+          fi
+          echo "Build run: $RUN_ID"
+          gh run download "$RUN_ID" -R "$REPO" -n "$NAME" -D "dist/AITracker-$VER"
+          test -f "dist/AITracker-$VER/AITracker.exe"
+          cd dist
+          zip -qr "$NAME.zip" "AITracker-$VER"
+          sha256sum "$NAME.zip" > "$NAME.zip.sha256"
+          ls -l
+
+      - name: Lista zmian
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          PREV=$(git tag --list 'v2.*' --sort=-v:refname | grep -E '^v2\.[0-9]+$' | grep -A1 -x "$VER" | sed -n 2p)
+          {
+            echo "## AITracker $VER"
+            echo
+            echo "Extract the ZIP to any folder and run \`AITracker.exe\`. Settings (\`prefs.ini\`) can be copied over from a previous version."
+            echo "Upgrading with the exe only? Replace \`AITracker.exe\` in your existing folder."
+            echo
+            if [ -n "$PREV" ]; then
+              echo "### Changes since $PREV"
+              git log --no-merges --format='- %s' "$PREV..$VER"
+            else
+              echo "### Changes"
+              git log --no-merges --format='- %s' -20 "$VER"
+            fi
+            echo
+            echo "SHA256 of the ZIP: \`$(cut -d' ' -f1 dist/AITracker-$VER-windows-x64.zip.sha256)\`"
+          } > notes.md
+          cat notes.md
+
+      - name: Szkic wydania (niepubliczny)
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          gh release create "$VER" -R "$REPO" --draft --verify-tag \
+            --title "AITracker $VER" --notes-file notes.md \
+            "dist/AITracker-$VER-windows-x64.zip" "dist/AITracker-$VER-windows-x64.zip.sha256"
+          echo "Draft release created for $VER - publish it on GitHub when ready."

@@ -357,7 +357,7 @@ CMakeFiles/
 /cmake-build-debug/
 cmake_install.cmake
 
-# Pliki generowane przez "cmake ." (CMake tu tylko pobiera zależności; build idzie z Camera.sln)
+# Dawniej generowane przez "cmake ." (zależności pobiera teraz scripts/get-dependencies.ps1)
 AITrack.sln
 ALL_BUILD.vcxproj*
 ZERO_CHECK.vcxproj*
