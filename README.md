@@ -93,6 +93,12 @@ Every successful build of the `master` branch gets the next version number — *
 - **Image too dark or looks odd?** Click *Camera settings (Windows)* and reset the camera settings there.
 - Keep your whole head in the frame — a cropped top of the head can break tracking.
 
+## Camera benchmark (Windows test build)
+
+With tracking stopped, open **Configuration → Camera benchmark…**. Scan modes enumerates Media Foundation NV12/YUY2/MJPG types. Compare modes times five camera configurations at the chosen dimensions and rate without saving video or changing exposure. It suggests a verified mode by measured FPS, preferring shorter p95 frame gaps for similar rates. Confirm with **OK → Apply**. DirectShow and Media Foundation can number multiple cameras differently.
+
+Media Foundation uses a native source reader for explicit NV12/YUY2. Other combinations use OpenCV and log the driver readback. The Auto backend retains the environment preference. Select **Keep current settings** to leave exposure untouched. Explicit exposure can persist in the driver. **Test selected** uses the chosen exposure. See `camera-test.txt` for results. The live title reports camera reads (Cam) and processed frames (Track) independently. Neither measures unique sensor images or game FPS.
+
 ## Performance settings
 
 Open **Configuration → Performance…**, select a preset and confirm with **OK → Apply**.

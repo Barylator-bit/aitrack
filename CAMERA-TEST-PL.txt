@@ -1,0 +1,28 @@
+AITracker | Test kamery w Windows
+
+1. Rozpakuj cały ZIP w osobnym folderze. Zamknij poprzedni AITracker i inne
+   aplikacje korzystające z kamery. OpenTrack może pozostać włączony z UDP.
+2. Uruchom AITracker.exe. Zatrzymaj śledzenie. W Configuration wybierz
+   Camera benchmark... i ustaw 640 x 480, 30 FPS.
+3. Scan modes wyświetla obsługiwane tryby NV12, YUY2 i MJPG zgłoszone
+   przez Media Foundation. Kliknięcie trybu wypełnia pola.
+4. Compare modes testuje kolejno DirectShow Auto i YUY2 oraz Media Foundation
+   Auto, NV12 i YUY2. Każda próba to 2 s rozgrzewki i ok. 4 s pomiaru.
+   Kamera włącza się na czas prób. Obrazy nie są zapisywane.
+   Porównanie nie zmienia ekspozycji. Wynik znajdziesz w camera-test.txt
+   w katalogu roboczym. MISMATCH/UNKNOWN oznacza, że sterownik nie potwierdził
+   trybu. RESIZED oznacza zmianę rozmiaru przez AITracker.
+5. Sprawdź propozycję, kliknij OK, potem Apply. Gdy nie ma propozycji,
+   sprawdź poszczególne wyniki. Sterowniki mogą różnie numerować wiele kamer.
+6. Włącz śledzenie. Cam to liczba odebranych klatek na sekundę,
+   Track to liczba przetworzonych klatek na sekundę. W log.txt widać
+   też najdłuższy odstęp między klatkami (max gap) i liczbę zastąpionych
+   klatek (replaced). Nie są to pomiary FPS symulatora.
+7. Jeśli nadal widzisz ok. 15 FPS, powtórz próbę po doświetleniu twarzy.
+   Test selected sprawdza pojedynczą konfigurację. Manual exposure zależy od
+   sterownika i może zmienić ustawienia Windows. Auto exposure + Test selected
+   przywraca automatykę, jeśli kamera obsługuje tę funkcję. Keep current
+   settings nie wysyła ustawień ekspozycji. Natywne NV12/YUY2 w Media
+   Foundation próbują przywrócić poprzednią ekspozycję po zamknięciu.
+8. Do porównania zachowaj camera-test.txt i log.txt przed ponownym
+   uruchomieniem programu. log.txt jest nadpisywany przy starcie.

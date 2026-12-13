@@ -42,6 +42,8 @@ protected:
 
 private:
 	Ui::ConfigWindow ui;
+    CaptureOptions cameraOptions;
+    void cameraDialog();
     int threads = 1, interval = 1, previewRate = 15;
     bool useThreads = true;
     QPushButton* performanceButton = nullptr;

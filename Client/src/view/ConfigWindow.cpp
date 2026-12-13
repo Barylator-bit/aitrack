@@ -1,5 +1,15 @@
 #include "ConfigWindow.h"
 #include <QDialog>
+#include <QTimer>
+#include <QFile>
+#include <QDateTime>
+#include <QPlainTextEdit>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QSet>
+#include <QQueue>
+#include <functional>
+#include <cmath>
 #include <QProcess>
 #include <QCoreApplication>
 #include <QRegularExpression>
@@ -59,16 +69,9 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 	gp_box_image_prefs->setChecked(false);
 	gp_box_image_prefs->hide();
 
-	// 2) Przycisk otwierający ustawienia kamer w Windows (jasność, kontrast, reset itd.)
-	QPushButton* btn_cam_settings = new QPushButton(QString("Camera settings (Windows)"), gp_box_camera_prefs);
-	btn_cam_settings->setGeometry(15, 172, 200, 30);
-	// (teksty w interfejsie bez polskich znaków, żeby kompilator nie zepsuł kodowania)
-	btn_cam_settings->setToolTip(QString(
-		"Opens Windows Settings > Cameras: brightness, contrast "
-		"and camera reset (e.g. when the image is too dark)."));
-	connect(btn_cam_settings, &QPushButton::released, this, []() {
-		QDesktopServices::openUrl(QUrl("ms-settings:camera"));
-	});
+    auto cameraButton = new QPushButton("Camera &benchmark...",gp_box_camera_prefs);
+    cameraButton->setGeometry(15,172,200,30);
+    connect(cameraButton,&QPushButton::clicked,this,&ConfigWindow::cameraDialog);
 
 	// 2b) Kolory podglądu (w miejscu ukrytej sekcji jasności)
 	QLabel* colors_title = new QLabel(QString("Preview colors"), gp_box_camera_prefs);
@@ -188,6 +191,196 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 	connect(btn_calibrate, SIGNAL(released()), this, SLOT(onCalibrateClick()));
 }
 
+
+void ConfigWindow::cameraDialog()
+{
+    const int selected=input_camera->currentIndex();
+    if (selected<0 || selected>=int(saved_conf.camera_indices.size()) ||
+        saved_conf.camera_indices[selected]<0) {
+        QMessageBox::information(this,"Camera","Choose a Windows webcam first. PS3 Eye uses its own driver.");
+        return;
+    }
+    const int index=saved_conf.camera_indices[selected];
+    QDialog dlg(this);
+    dlg.setWindowTitle("Camera benchmark");
+    dlg.resize(640,550);
+    QVBoxLayout layout(&dlg);
+    QLabel intro("Compare camera delivery without AI or OpenTrack. Each test uses 2 seconds of warm-up and 4 seconds of measurements. No images are saved.");
+    intro.setWordWrap(true);
+    layout.addWidget(&intro);
+    if (saved_conf.camera_indices.size()>1) {
+        auto warn=new QLabel("Backend camera numbering can differ. Disconnect other webcams before comparing.",&dlg);
+        warn->setWordWrap(true);
+        layout.addWidget(warn);
+    }
+    QWidget controls;
+    QFormLayout form(&controls);
+    form.setContentsMargins(0,0,0,0);
+    QComboBox backend,format,exposure,modes;
+    backend.addItems({"Auto (legacy)","DirectShow","Media Foundation"});
+    format.addItems({"Auto","NV12","YUY2","MJPG"});
+    exposure.addItems({"Keep current settings","Auto exposure","Manual exposure"});
+    backend.setCurrentIndex(cameraOptions.backend);
+    format.setCurrentIndex(cameraOptions.format);
+    exposure.setCurrentIndex(cameraOptions.exposureMode);
+    QSpinBox value,w,h,fps;
+    value.setRange(-15,0);
+    value.setValue(cameraOptions.exposureValue);
+    value.setEnabled(exposure.currentIndex()==2);
+    connect(&exposure,QOverload<int>::of(&QComboBox::currentIndexChanged),&dlg,[&](int i){value.setEnabled(i==2);});
+    w.setRange(width_selector->minimum(),width_selector->maximum());
+    h.setRange(height_selector->minimum(),height_selector->maximum());
+    fps.setRange(fps_selector->minimum(),fps_selector->maximum());
+    w.setValue(width_selector->value()); h.setValue(height_selector->value()); fps.setValue(fps_selector->value());
+    w.setSuffix(" px"); h.setSuffix(" px"); fps.setSuffix(" FPS");
+    QPushButton scan("Scan modes"),test("Test selected"),compare("Compare modes"),windows("Windows settings");
+    modes.addItem("Scan for supported modes");
+    QHBoxLayout scanLine,sizeLine,expLine,buttons;
+    scanLine.addWidget(&modes,1); scanLine.addWidget(&scan);
+    form.addRow("Device modes",&scanLine);
+    sizeLine.addWidget(&w); sizeLine.addWidget(&h); sizeLine.addWidget(&fps);
+    form.addRow("Width / height / rate",&sizeLine);
+    form.addRow("Backend",&backend);
+    form.addRow("Pixel format",&format);
+    expLine.addWidget(&exposure,1); expLine.addWidget(&value);
+    form.addRow("Exposure",&expLine);
+    QLabel hint("Manual values depend on the driver. Windows may keep changes after stopping. Choose Auto exposure to restore automatic control. Compare modes leaves exposure untouched.");
+    hint.setWordWrap(true);
+    form.addRow(&hint);
+    buttons.addWidget(&test); buttons.addWidget(&compare); buttons.addWidget(&windows);
+    form.addRow(&buttons);
+    layout.addWidget(&controls);
+    connect(&windows,&QPushButton::clicked,&dlg,[]{QDesktopServices::openUrl(QUrl("ms-settings:camera"));});
+    QPlainTextEdit report;
+    report.setReadOnly(true);
+    report.setPlaceholderText("Scan modes to list available rates, or compare the current resolution and FPS across backends.");
+    layout.addWidget(&report,1);
+    QLabel status("OK stages the selection. Press Apply in Configuration to save it.");
+    status.setWordWrap(true);
+    layout.addWidget(&status);
+    QDialogButtonBox actions(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    layout.addWidget(&actions);
+    connect(&actions,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+    connect(&actions,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+    connect(&modes,QOverload<int>::of(&QComboBox::activated),&dlg,[&](int i){
+        const auto parts=modes.itemData(i).toStringList();
+        if (parts.size()!=4) return;
+        w.setValue(parts[0].toInt()); h.setValue(parts[1].toInt());
+        fps.setValue(qRound(parts[2].toDouble()));
+        backend.setCurrentIndex(2); format.setCurrentIndex(parts[3].toInt());
+    });
+    QFile file("camera-test.txt");
+    auto logLine=[&](QString text){
+        report.appendPlainText(text);
+        if (!file.isOpen() && !file.open(QIODevice::WriteOnly|QIODevice::Append|QIODevice::Text)) return;
+        file.write((QDateTime::currentDateTime().toString(Qt::ISODate)+" "+text+"\n").toUtf8());
+        file.flush();
+    };
+    QProcess process;
+    QTimer watchdog;
+    watchdog.setSingleShot(true);
+    QQueue<CaptureOptions> jobs;
+    CaptureOptions current,best;
+    double bestRate=0, bestGap=0;
+    bool listing=false,comparing=false,timeout=false;
+    QString label;
+    auto busy=[&](bool active){
+        controls.setDisabled(active);
+        actions.button(QDialogButtonBox::Ok)->setDisabled(active);
+    };
+    std::function<void()> launch=[&]{
+        if (jobs.isEmpty()) {
+            busy(false);
+            if (comparing && bestRate>0) {
+                backend.setCurrentIndex(best.backend); format.setCurrentIndex(best.format);
+                exposure.setCurrentIndex(0);
+                status.setText(QString("Suggested: %1 / %2 at %3 FPS. Review the results, then OK and Apply.")
+                    .arg(backend.currentText()).arg(format.currentText()).arg(bestRate,0,'f',1));
+            } else if (listing) {
+                status.setText(QString("Found %1 modes. Select a mode to fill in the fields.").arg(modes.count()-1));
+            } else status.setText("Finished. Check the reported mode and measured FPS above.");
+            return;
+        }
+        busy(true);
+        current=jobs.dequeue();
+        timeout=false;
+        QStringList args{"--camera-test",QString::number(index)};
+        label=listing ? "Scan" : QString("%1 / %2 / %3x%4 @ %5").arg(backend.itemText(current.backend))
+              .arg(format.itemText(current.format)).arg(w.value()).arg(h.value()).arg(fps.value());
+        if (!listing) {
+            for (int v:{w.value(),h.value(),fps.value(),current.backend,current.format,current.exposureMode,current.exposureValue})
+                args << QString::number(v);
+        }
+        status.setText(label+" ...");
+        logLine(label);
+        process.start(QCoreApplication::applicationFilePath(),args);
+        watchdog.start(18000);
+    };
+    connect(&watchdog,&QTimer::timeout,&dlg,[&]{timeout=true;process.kill();});
+    connect(&process,&QProcess::errorOccurred,&dlg,[&](QProcess::ProcessError e){
+        if (e==QProcess::FailedToStart) {
+            watchdog.stop(); jobs.clear(); busy(false); status.setText("Could not start camera test.");
+        }
+    });
+    connect(&process,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),&dlg,
+        [&](int code,QProcess::ExitStatus exitStatus){
+        watchdog.stop();
+        auto output=QString::fromLocal8Bit(process.readAllStandardOutput());
+        process.readAllStandardError();
+        bool result=false;
+        for (auto line:output.split('\n')) {
+            line=line.trimmed();
+            const auto parts=line.split(' ');
+            if (line.startsWith("MODE ") && parts.size()==5) {
+                int id=parts[4].toInt();
+                QString name=QString("%1 x %2   %3 FPS   %4").arg(parts[1],parts[2],parts[3],format.itemText(id));
+                if (modes.findText(name)<0) { modes.addItem(name,QStringList{parts[1],parts[2],parts[3],parts[4]}); logLine(name); }
+            } else if (line.startsWith("RESULT ") && parts.size()==4 && code==0) {
+                const double rate=parts[1].toDouble(),gap=parts[2].toDouble();
+                logLine(QString("  %1 FPS | p95 gap %2 ms | missed reads %3").arg(rate,0,'f',2).arg(gap,0,'f',1).arg(parts[3]));
+                result=true;
+                if (comparing && !output.contains("MISMATCH") && !output.contains("RESIZED") &&
+                    (rate>bestRate+.5 || (std::abs(rate-bestRate)<=.5 && gap<bestGap))) {
+                    best=current; bestRate=rate; bestGap=gap;
+                }
+            } else if (line.startsWith("INFO ") || line.startsWith("ERROR ")) logLine("  "+line);
+        }
+        if (timeout) logLine("  Camera timeout");
+        else if (exitStatus!=QProcess::NormalExit || (code!=0 && !output.contains("ERROR ")) || (!listing && !result && code==0))
+            logLine("  No usable measurement");
+        QTimer::singleShot(300,&dlg,[&]{launch();});
+    });
+    connect(&scan,&QPushButton::clicked,&dlg,[&]{
+        listing=true; comparing=false;
+        modes.clear(); modes.addItem("Select a detected mode");
+        jobs.enqueue(CaptureOptions{}); launch();
+    });
+    connect(&test,&QPushButton::clicked,&dlg,[&]{
+        listing=false; comparing=false;
+        CaptureOptions opt;
+        opt.backend=backend.currentIndex(); opt.format=format.currentIndex();
+        opt.exposureMode=exposure.currentIndex(); opt.exposureValue=value.value();
+        jobs.enqueue(opt); launch();
+    });
+    connect(&compare,&QPushButton::clicked,&dlg,[&]{
+        listing=false; comparing=true; bestRate=bestGap=0;
+        for (int id:{10,12,20,21,22}) {
+            CaptureOptions opt; opt.backend=id/10; opt.format=id%10;
+            jobs.enqueue(opt);
+        }
+        launch();
+    });
+    const auto decision=dlg.exec();
+    watchdog.stop();
+    process.disconnect();
+    if (process.state()!=QProcess::NotRunning) { process.kill(); process.waitForFinished(2000); }
+    if (decision==QDialog::Accepted) {
+        cameraOptions.backend=backend.currentIndex(); cameraOptions.format=format.currentIndex();
+        cameraOptions.exposureMode=exposure.currentIndex(); cameraOptions.exposureValue=value.value();
+        width_selector->setValue(w.value()); height_selector->setValue(h.value()); fps_selector->setValue(fps.value());
+    }
+}
+
 ConfigWindow::~ConfigWindow()
 {}
 
@@ -269,6 +462,7 @@ ConfigData ConfigWindow::get_inputs()
     conf.onnx_set_num_threads = useThreads;
     conf.detection_interval = interval;
     conf.preview_fps = previewRate;
+    conf.capture = cameraOptions;
 	// Gain/exposure nie są już ustawiane z AITracka (sekcja ukryta) - zawsze "auto".
 	conf.cam_gain = -1;
 	conf.cam_exposure = -1;
@@ -303,6 +497,7 @@ void ConfigWindow::update_view_state(ConfigData conf)
     useThreads = conf.onnx_set_num_threads;
     interval = conf.detection_interval;
     previewRate = conf.preview_fps;
+    cameraOptions = conf.capture;
 	has_saved_conf = true;
 
 	// Sekcja "Custom brightness" jest ukryta - zawsze odznaczona.

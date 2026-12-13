@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: performance-branch-tests
+  group: performance-camera-tests
   cancel-in-progress: true
 jobs:
   build:
@@ -30,7 +30,7 @@ jobs:
             $ver = $tag
           } else {
             $branch = ("${{ github.ref_name }}" -replace '[^A-Za-z0-9._-]', '-')
-            $ver = "$tag-$branch"
+            $ver = "$tag-$branch-cam-${{ github.run_number }}"
           }
           Write-Host "Wersja: $ver"
           Set-Content -Encoding ascii Client\src\version.h "#pragma once`r`n`r`n// Set by the build workflow`r`n#define AITRACK_VERSION `"$ver`"`r`n"
@@ -122,8 +122,14 @@ jobs:
           $p = Start-Process -FilePath "dist\AITracker\AITracker.exe" -ArgumentList "--benchmark","60" -WorkingDirectory "dist\AITracker" -RedirectStandardOutput "bench.txt" -NoNewWindow -Wait -PassThru
           Get-Content bench.txt
           if ($p.ExitCode -ne 0 -or !(Select-String -Path bench.txt -Pattern '^RECOMMEND [0-3] [124]')) { throw 'Benchmark failed' }
+      - name: Verify invalid camera requests exit without opening a device
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\AITracker\AITracker.exe" -ArgumentList "--camera-test","-1" -WorkingDirectory "dist\AITracker" -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode -ne 2) { throw 'Invalid camera index was not rejected' }
+          Copy-Item 'CAMERA-TEST-PL.txt' 'dist\AITracker\'
       - uses: actions/upload-artifact@v4
         with:
-          name: AITracker-performance-test
+          name: AITracker-camera-test
           path: dist/AITracker/
           retention-days: 7
