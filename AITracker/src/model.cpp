@@ -104,10 +104,17 @@ void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::un
 
         // Włączenie/wyłączenie filtrowania w ustawieniach nadal działa (filter != nullptr),
         // ale wygładzaniem zajmuje się teraz filtr One Euro.
-        if (filter != nullptr)
+        for (int i = 0; i < 132; ++i)
+            if (!std::isfinite(face_data.landmark_coords[i])) {
+                face_data.face_detected = false;
+                return;
+            }
+        if (filter) {
+            landmark_filter->checkpoint();
             landmark_filter->filter(face_data.landmark_coords, face_data.landmark_coords);
-
-        solver->solve_rotation(&face_data);   // ustawia face_data.pose_valid
+        }
+        if (!solver->solve_rotation(&face_data) && filter)
+            landmark_filter->rollback();
     }
 }
 

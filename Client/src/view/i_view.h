@@ -12,6 +12,7 @@ enum MSG_SEVERITY { CRITICAL, NORMAL };
 
 class IView {
 public:
+	virtual bool wants_preview() const { return true; }
 	/**
 	* Registers a presenter as an observer of this view
 	*/

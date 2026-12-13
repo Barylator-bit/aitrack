@@ -135,6 +135,11 @@ void WindowMain::onTrayActivated(QSystemTrayIcon::ActivationReason reason)
 }
 
 
+bool WindowMain::wants_preview() const
+{
+    return isVisible() && !isMinimized() && check_video_preview->isChecked();
+}
+
 void WindowMain::paint_video_frame(cv::Mat& img)
 {
 	if (check_video_preview->isChecked())

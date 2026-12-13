@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <vector>
+#include <algorithm>
 
 class OneEuroFilter : public IFilter
 {
@@ -36,7 +37,10 @@ private:
 	std::vector<float> x_prev;   // poprzednia wygładzona wartość
 	std::vector<float> dx_prev;  // poprzednia wygładzona prędkość
 	bool has_prev;
-	Clock::time_point last_time;
+	Clock::time_point last_time{};
+    std::vector<float> saved_x, saved_dx;
+    bool saved_valid = false;
+    Clock::time_point saved_time{};
 
 	static float smoothing_factor(float cutoff, float dt)
 	{
@@ -53,19 +57,37 @@ public:
 		d_cutoff(d_cutoff),
 		x_prev(array_size, 0.0f),
 		dx_prev(array_size, 0.0f),
-		has_prev(false)
+		has_prev(false), saved_x(array_size), saved_dx(array_size)
 	{
 	}
 
 	// Zapomina historię - następna klatka zostanie przepuszczona bez wygładzania.
-	void reset()
+	void checkpoint()
+    {
+        saved_x = x_prev;
+        saved_dx = dx_prev;
+        saved_time = last_time;
+        saved_valid = has_prev;
+    }
+
+    void rollback()
+    {
+        x_prev.swap(saved_x);
+        dx_prev.swap(saved_dx);
+        last_time = saved_time;
+        has_prev = saved_valid;
+    }
+
+    void reset()
 	{
 		has_prev = false;
 	}
 
 	void filter(float* in_array, float* out_array) override
 	{
-		Clock::time_point now = Clock::now();
+		for (int i = 0; i < array_size; ++i)
+            if (!std::isfinite(in_array[i])) return;
+        Clock::time_point now = Clock::now();
 		float dt = std::chrono::duration<float>(now - last_time).count();
 
 		// Pierwsza klatka albo długa przerwa (np. utrata twarzy): zaczynamy od nowa,

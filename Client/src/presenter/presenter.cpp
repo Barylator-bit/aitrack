@@ -324,12 +324,12 @@ void Presenter::run_loop()
 				state_needs_reset = false;
 			}
 
-			if (paint && tracking_done_time - last_preview_time >= preview_interval)
+			if (paint && view->wants_preview() && tracking_done_time - last_preview_time >= preview_interval)
 			{
 				last_preview_time = tracking_done_time;
 				stats.previews++;
-				// Podgląd rysujemy na kopii - obraz do obliczeń zostaje nienaruszony.
-				cv::Mat preview = mat.clone();
+				// Inference has finished. The next capture overwrites this whole buffer.
+				cv::Mat preview = mat;
 				if (d.face_detected)
 					paint_predictions(preview, d, color_box, pose_ok ? color_points_ok : color_points_rejected);
 				cv::cvtColor(preview, preview, cv::COLOR_BGR2RGB);
