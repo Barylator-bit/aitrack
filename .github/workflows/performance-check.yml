@@ -4,11 +4,52 @@ on:
     branches: [performance-2.1]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: performance-camera-tests
   cancel-in-progress: true
 jobs:
+  verify-existing:
+    runs-on: windows-2022
+    steps:
+      - name: Check Camera Test 11 against Light Test 12
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          function Get-VerifiedPackage($id, $digest, $dir) {
+            $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip"
+            Invoke-WebRequest -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri $url -OutFile "$dir.zip"
+            if ((Get-FileHash "$dir.zip").Hash -ne $digest) { throw "Invalid digest" }
+            Expand-Archive "$dir.zip" -DestinationPath $dir
+          }
+          Get-VerifiedPackage 16671073059 a2d593d1d0a91f3eb1bf0b507258bd6fe8a75688c817b4f0eb74bd2a6f28fed5 base
+          Get-VerifiedPackage 16673287568 01463b9aeb92a615568a292da09de660f7fc1352f268ede9668719604d782d82 light
+          function Get-Inventory($dir) {
+            $root = (Resolve-Path $dir).Path
+            Get-ChildItem $root -File -Recurse | ForEach-Object {
+              $rel = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
+              if ($rel -notin @('AITracker.exe','CAMERA-TEST-PL.txt')) {
+                "$((Get-FileHash -LiteralPath $_.FullName).Hash)  $rel"
+              }
+            }
+          }
+          $base = @(Get-Inventory base)
+          $base | ForEach-Object { Write-Host "BASEHASH $_" }
+          $diff = Compare-Object $base @(Get-Inventory light)
+          if ($diff) { $diff | Format-Table; throw "Runtime changed" }
+          Copy-Item light/AITracker.exe base/AITracker.exe -Force
+          $p = Start-Process -FilePath 'base/AITracker.exe' -WorkingDirectory 'base' -ArgumentList '--self-test' -RedirectStandardOutput 'result.txt' -NoNewWindow -Wait -PassThru
+          Get-Content result.txt
+          if ($p.ExitCode -ne 0) { throw 'Upgrade failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AITracker-Light-12-EXE
+          path: light/AITracker.exe
+          if-no-files-found: error
+          retention-days: 30
   build:
+    if: github.event.head_commit.message != 'Verify Camera 11 runtime and extract the tested Light 12 executable'
     runs-on: windows-2022
     steps:
       - name: Checkout (z submodułami)
