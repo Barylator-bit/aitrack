@@ -221,6 +221,7 @@ void Presenter::run_loop()
     Clock::time_point captured;
     std::atomic<int> replaced{0}, missed{0};
     int incoming=0;
+    Clock::time_point captureWindow{};
     double longestGap=0;
     logger->info("[Capture] camera={} target={}x{}@{} backend={} format={} exposureMode={} exposureValue={} model={} threads={} ROI={} preview={}",
         cam->device_index(),cam->width,cam->height,cam->fps,state.capture.backend,state.capture.name(),
@@ -247,7 +248,8 @@ void Presenter::run_loop()
                 if (first) { logger->info("[Camera] {}",cam->capture_info()); first=false; }
                 {
                     std::lock_guard<std::mutex> guard(lock);
-                    ++incoming;
+                    if (captureWindow==Clock::time_point{}) captureWindow=now;
+                    else ++incoming;
                     longestGap=(std::max)(longestGap,gap);
                     if (pending) ++replaced;
                     std::swap(writing, latest);
@@ -267,7 +269,7 @@ void Presenter::run_loop()
         FaceData d{};
         double packet[6]{};
         auto start = Clock::now(), next = start, previewDue = start, valid = start;
-        bool resetNeeded = false, firstMeasurement=true;
+        bool resetNeeded = false, firstMeasurement=true, firstWindow=true;
         int frames = 0, faces = 0, accepted = 0, previews = 0, reprojCount = 0;
         double inference = 0, reproj = 0, worstReproj = 0;
         std::vector<double> latency;
@@ -285,7 +287,12 @@ void Presenter::run_loop()
                 stamp = captured;
             }
             const auto before = Clock::now();
-            if (firstMeasurement) { start=next=previewDue=stamp; firstMeasurement=false; }
+            if (firstMeasurement) {
+                start=next=previewDue=stamp;
+                firstMeasurement=false;
+                // The first observation establishes the interval origin.
+                
+            }
             t->predict(image, d, filter);
             const auto after = Clock::now();
             if (!run) break;
@@ -323,15 +330,16 @@ void Presenter::run_loop()
             if (elapsed >= 1.0) {
                 std::sort(latency.begin(), latency.end());
                 const double p95 = latency.empty() ? -1 : latency[(95*latency.size()-1)/100];
-                int count;
-                double maxGap;
+                double cameraRate, maxGap;
                 {
                     std::lock_guard<std::mutex> guard(lock);
-                    count=incoming; incoming=0; maxGap=longestGap; longestGap=0;
+                    const double window=std::chrono::duration<double>(captured-captureWindow).count();
+                    cameraRate=window>0 ? incoming/window : 0;
+                    captureWindow=captured; incoming=0; maxGap=longestGap; longestGap=0;
                 }
                 char stats[512], title[144];
                 std::snprintf(title, sizeof(title), "Cam %.1f | Track %.1f FPS | AI %.2f ms | UDP p95 %.2f ms | rejected %d",
-                              count/elapsed, frames/elapsed, inference/frames, p95, faces-accepted);
+                              cameraRate, (frames-(firstWindow ? 1 : 0))/elapsed, inference/frames, p95, faces-accepted);
                 std::snprintf(stats, sizeof(stats), "[Stats] %s | face %d/%d, pose ok %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d | replaced %d | max gap %.1f ms",
                     title, faces, frames, accepted, reproj/(std::max)(1,reprojCount), worstReproj,
                     previews/elapsed, missed.exchange(0), replaced.exchange(0), maxGap);
@@ -341,6 +349,7 @@ void Presenter::run_loop()
                 frames = faces = accepted = previews = reprojCount = 0;
                 inference = reproj = worstReproj = 0;
                 latency.clear();
+                firstWindow=false;
                 start = after;
             }
             // Absolute deadlines avoid rounding to whole milliseconds. Never sleep
@@ -509,7 +518,6 @@ void Presenter::save_prefs(const ConfigData& data)
         previewEnabled = paint && view->wants_preview();
         ConfigData saved = conf_mgr->getConfig();
         saved.model_names = state.model_names;
-    d.camera_indices = state.camera_indices;
         saved.camera_indices = state.camera_indices;
         saved.num_cameras_detected = state.num_cameras_detected;
         saved.show_video_feed = paint;
@@ -706,6 +714,7 @@ void Presenter::restore_defaults()
 	ConfigData d = ConfigData::getGenericConfig();
 	// Dane o środowisku, nie ustawienia - zostają.
 	d.model_names = state.model_names;
+    d.camera_indices = state.camera_indices;
 	d.num_cameras_detected = state.num_cameras_detected;
 	// Sprawdzanie aktualizacji jest wyłączone w tej wersji.
 	d.autocheck_updates = false;

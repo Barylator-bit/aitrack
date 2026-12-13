@@ -228,10 +228,12 @@ void ConfigWindow::cameraDialog()
     value.setValue(cameraOptions.exposureValue);
     value.setEnabled(exposure.currentIndex()==2);
     connect(&exposure,QOverload<int>::of(&QComboBox::currentIndexChanged),&dlg,[&](int i){value.setEnabled(i==2);});
-    w.setRange(width_selector->minimum(),width_selector->maximum());
-    h.setRange(height_selector->minimum(),height_selector->maximum());
-    fps.setRange(fps_selector->minimum(),fps_selector->maximum());
-    w.setValue(width_selector->value()); h.setValue(height_selector->value()); fps.setValue(fps_selector->value());
+    w.setRange(1,width_selector->maximum());
+    h.setRange(1,height_selector->maximum());
+    fps.setRange(1,fps_selector->maximum());
+    w.setValue(width_selector->value()>0 ? width_selector->value() : 640);
+    h.setValue(height_selector->value()>0 ? height_selector->value() : 480);
+    fps.setValue(fps_selector->value()>0 ? fps_selector->value() : 30);
     w.setSuffix(" px"); h.setSuffix(" px"); fps.setSuffix(" FPS");
     QPushButton scan("Scan modes"),test("Test selected"),compare("Compare modes"),windows("Windows settings");
     modes.addItem("Scan for supported modes");
@@ -312,7 +314,8 @@ void ConfigWindow::cameraDialog()
                 args << QString::number(v);
         }
         status.setText(label+" ...");
-        logLine(label);
+        logLine(label + (listing ? QString() : QString(" | exposure: %1").arg(exposure.itemText(current.exposureMode)) +
+            (current.exposureMode==2 ? QString(" %1").arg(current.exposureValue) : QString())));
         process.start(QCoreApplication::applicationFilePath(),args);
         watchdog.start(18000);
     };
@@ -332,6 +335,8 @@ void ConfigWindow::cameraDialog()
             line=line.trimmed();
             const auto parts=line.split(' ');
             if (line.startsWith("MODE ") && parts.size()==5) {
+                if (parts[1].toInt()>w.maximum() || parts[2].toInt()>h.maximum() ||
+                    qRound(parts[3].toDouble())>fps.maximum()) continue;
                 int id=parts[4].toInt();
                 QString name=QString("%1 x %2   %3 FPS   %4").arg(parts[1],parts[2],parts[3],format.itemText(id));
                 if (modes.findText(name)<0) { modes.addItem(name,QStringList{parts[1],parts[2],parts[3],parts[4]}); logLine(name); }
