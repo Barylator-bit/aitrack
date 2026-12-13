@@ -22,6 +22,8 @@
 
 #include <chrono>
 #include <limits>
+#include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -153,7 +155,13 @@ static int run_self_test()
 
 		try
 		{
-			FaceData landmarks;
+			t->set_interval(5);
+            FaceData emptyData;
+            emptyData.pose_valid = emptyData.face_detected = true;
+            cv::Mat emptyImage;
+            t->predict(emptyImage, emptyData);
+            if (emptyData.pose_valid || emptyData.face_detected) fail("stale pose after empty frame");
+            FaceData landmarks;
             t->benchmark_landmarks(noise, landmarks);
             for (float v : landmarks.landmark_coords)
                 if (!std::isfinite(v)) { fail("non-finite landmark: " + name); break; }
@@ -186,10 +194,54 @@ static int run_self_test()
 }
 
 
+// Run in a separate process. No camera, prefs or UDP sockets are opened.
+// Prefer Fast within half a frame, then Very-Fast, then the fastest viable pair.
+static int benchmark(int fps)
+{
+    using Clock = std::chrono::steady_clock;
+    const double budget = 500.0 / (std::max)(1, (std::min)(240,fps));
+    TrackerFactory factory("./models/");
+    std::vector<std::string> names;
+    factory.get_model_names(names);
+    cv::Mat sample(240,240,CV_8UC3);
+    cv::randu(sample, cv::Scalar::all(0), cv::Scalar::all(255));
+    int best = -1, workers = 0;
+    double score = 1e30;
+    for (int id : {0, 3, 1, 2}) {
+        for (int n : {1, 2, 4}) {
+            try {
+                auto tracker = factory.buildTracker(640,480,.7f,56.f,factory.get_type(id),1,1,1,n);
+                if (!tracker || !tracker->is_valid()) continue;
+                FaceData d;
+                std::vector<double> times;
+                times.reserve(24);
+                for (int i=-4; i<24; ++i) {
+                    auto begin = Clock::now();
+                    tracker->benchmark_landmarks(sample,d);
+                    const double ms = std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
+                    for (float v : d.landmark_coords)
+                        if (!std::isfinite(v)) throw std::runtime_error("Invalid model result");
+                    if (i>=0) times.push_back(ms);
+                }
+                std::sort(times.begin(),times.end());
+                const double p95 = times[22];
+                std::cout << names.at(id) << " / " << n << " threads: " << p95 << " ms p95" << std::endl;
+                const double cost = p95 <= budget ? (id==0 ? 0 : id==3 ? 10 : 20) + n : 100 + p95;
+                if (cost < score) { score=cost; best=id; workers=n; }
+            } catch (const std::exception& e) { std::cerr << e.what() << std::endl; }
+        }
+    }
+    if (best < 0) return 1;
+    std::cout << "RECOMMEND " << best << " " << workers << std::endl;
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
 	for (int i = 1; i < argc; i++)
-		if (std::strcmp(argv[i], "--self-test") == 0)
+		if (std::strcmp(argv[i], "--benchmark") == 0)
+            return benchmark(i+1 < argc ? std::atoi(argv[i+1]) : 60);
+        else if (std::strcmp(argv[i], "--self-test") == 0)
 			return run_self_test();
 
 #if defined(Q_OS_WIN)

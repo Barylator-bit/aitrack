@@ -40,7 +40,7 @@ The original project has not been updated for years. This fork fixes bugs, adds 
 - Ships its own, correct `onnxruntime.dll` (previously the program could silently pick up the system copy bundled with Windows).
 - Smaller package (unused Qt graphics libraries removed).
 - Diagnostics: a once-per-second summary of timings, pose checks and frame rate (see *Diagnostics*).
-- The preview is refreshed at most ~15 times per second; tracking and sending to OpenTrack still run on every camera frame.
+- The default preview target is 15 frames per second; tracking and sending to OpenTrack still run on every camera frame.
 - Automated builds with GitHub Actions (on the current Node 24 runtime).
 - Leftover CMake-generated project files and unused images removed from the repository.
 
@@ -93,6 +93,24 @@ Every successful build of the `master` branch gets the next version number — *
 - **Image too dark or looks odd?** Click *Camera settings (Windows)* and reset the camera settings there.
 - Keep your whole head in the frame — a cropped top of the head can break tracking.
 
+## Performance settings
+
+Open **Configuration → Performance…**, select a preset and confirm with **OK → Apply**.
+Existing configurations retain full detection every frame until you opt in to ROI tracking.
+
+| Preset | Landmark model | CPU threads | Detect every | Preview target |
+| --- | --- | ---: | ---: | ---: |
+| Eco | Very-Fast | 1 | 8 frames | 5 FPS |
+| Gaming | Fast | 2 | 5 frames | 15 FPS |
+| Quality | Medium | 4 | 2 frames | 30 FPS |
+
+Between full detections the crop follows the centroid of the last valid facial landmarks.
+The detector runs again on the same frame if the pose fails, and on the next frame after large movement.
+It prefers the closest face to the last crop when multiple faces are visible. This is spatial continuity, not identity recognition.
+For rapid turns or unreliable results set **Detect every N frames** to 1. Calibration always uses full detection.
+
+**Auto benchmark** runs a separate process without camera access. It warms up each model and tests 24 synthetic crops per combination with 1, 2 and 4 threads. It prefers Fast with the fewest threads meeting a half-frame budget (then Very-Fast, then other models). If none fits it picks the lowest measured p95. Hover over the suggestion for timings. Only model and worker count change. To print results directly, run `AITracker.exe --benchmark 60` from the program directory. This measures landmark inference and image preparation, excluding camera capture, face detector, pose solving and game load.
+
 ## Diagnostics
 
 Run AITracker from a command prompt and save its output to a file:
@@ -104,17 +122,16 @@ AITracker.exe > timings.txt
 Once per second AITracker writes a summary of the last second:
 
 ```
-[Stats] 1.0 s: 29.8 fps | camera 19 ms, tracking 14 ms, other 1 ms (avg) | face 30/30, pose ok 30, rejected 0 | reproj avg 0.0130 max 0.0180 | preview 15.0 fps | missed 0
+[Stats] 30.0 FPS | AI 7.30 ms | UDP p95 8.20 ms | rejected 0 | face 30/30, pose ok 30 | reproj avg 0.0130 max 0.0180 | preview 15.0 fps | missed 0 | replaced 0
 ```
 
-- `fps` — frames processed per second (each one is tracked and, if the pose is valid, sent to OpenTrack),
-- `camera` — waiting for the frame from the camera,
-- `tracking` — face detection, landmarks and pose calculation,
-- `other` — preview and sending data to OpenTrack,
-- `pose ok / rejected` — poses sent to OpenTrack / rejected by the checks,
-- `reproj` — how well the face points fit the 3D model, relative to face size (lower is better; above 0.06 the pose is rejected),
-- `preview` — how often the preview image is refreshed (at most ~15 per second; tracking itself is not limited),
-- `missed` — frames the camera failed to deliver.
+- FPS counts processed frames. AI is mean tracking time including pose validation.
+- UDP p95 measures the 95th percentile from completed camera read to the send attempt for valid poses. A value of -1 indicates no samples. It excludes sensor exposure and OpenTrack/game processing.
+- Rejected counts failed pose checks among detected faces. Reproj is normalized reprojection error.
+- Preview counts frames prepared for display. It drops to zero when minimized or hidden.
+- Missed counts unsuccessful reads. Replaced counts unread frames superseded by newer ones in the one-frame mailbox.
+
+Compare the same camera, lighting, FPS and game scene with detection intervals 1 and 5. Check the title bar and log.txt. Test rapid turns, covering the camera, tray restore and several Stop/Start cycles. Compare p95, accepted poses per second and game frame time.
 
 For a line per frame (as in earlier versions), set `AITRACK_DEBUG_FRAMES=1` before starting:
 
@@ -139,7 +156,7 @@ The project is built automatically by GitHub Actions (`.github/workflows/build-a
 Locally: Visual Studio 2022 (MSVC v143) and Qt 5.15.2 (msvc2019_64). Qt Visual Studio Tools are not needed — the project uses the `QtMsBuild` folder from this repository.
 
 1. `git clone --recursive` (spdlog is a submodule).
-2. In PowerShell: `.\scripts\get-dependencies.ps1` — downloads OpenCV 4.6.0, libusb 1.0.23 and ONNX Runtime 1.4.0 into `Dependencies\` and verifies each file's SHA256 checksum (needs 7-Zip).
+2. In PowerShell: `.\scripts\get-dependencies.ps1` — downloads OpenCV 4.6.0, libusb 1.0.23 and ONNX Runtime 1.20.1 into `Dependencies\` and verifies each file's SHA256 checksum (needs 7-Zip).
 3. Build `Camera.sln` in *Release x64* with `/p:QtInstall=<path to Qt 5.15.2 msvc2019_64>`.
 4. Check the result without a camera: `AITracker.exe --self-test` loads every model, runs it on test images and checks the 48-byte OpenTrack packet (exit code 0 = OK). GitHub Actions runs this after every build.
 

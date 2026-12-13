@@ -1,5 +1,8 @@
 #include "ConfigWindow.h"
 #include <QDialog>
+#include <QProcess>
+#include <QCoreApplication>
+#include <QRegularExpression>
 #include <QFormLayout>
 #include <QDialogButtonBox>
 #include <QComboBox>
@@ -110,10 +113,52 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
             model.setCurrentIndex(i==1 ? 3 : i==2 ? 0 : 1);
         });
         QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        QPushButton test("Auto benchmark");
+        QLabel result("Tests the landmark models without a camera.");
+        result.setWordWrap(true);
+        result.setMinimumWidth(280);
+        QProcess process;
+        form.addRow(&test);
+        form.addRow(&result);
         form.addRow(&buttons);
+        connect(&test,&QPushButton::clicked,&dlg,[&]{
+            test.setEnabled(false);
+            buttons.button(QDialogButtonBox::Ok)->setEnabled(false);
+            result.setText("Testing four models with 1, 2 and 4 threads...");
+            process.start(QCoreApplication::applicationFilePath(),
+                          QStringList{"--benchmark", QString::number(fps_selector->value())});
+        });
+        connect(&process,&QProcess::errorOccurred,&dlg,[&](QProcess::ProcessError){
+            test.setEnabled(true);
+            buttons.button(QDialogButtonBox::Ok)->setEnabled(true);
+            result.setText("Benchmark could not run. Settings unchanged.");
+        });
+        connect(&process,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
+                &dlg,[&](int code,QProcess::ExitStatus exitStatus){
+            test.setEnabled(true);
+            buttons.button(QDialogButtonBox::Ok)->setEnabled(true);
+            const auto output = QString::fromLocal8Bit(process.readAllStandardOutput());
+            const auto match = QRegularExpression("RECOMMEND ([0-3]) ([124])").match(output);
+            if (code || exitStatus != QProcess::NormalExit || !match.hasMatch()) {
+                result.setText("No recommendation. Check the models folder.");
+                return;
+            }
+            profile.setCurrentIndex(0);
+            model.setCurrentIndex(match.captured(1).toInt());
+            count.setValue(match.captured(2).toInt());
+            result.setText("Suggested: " + model.currentText() + ", threads: " +
+                           match.captured(2) + ". Hover for timings. Press OK, then Apply.");
+            result.setToolTip(output);
+        });
         connect(&buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
         connect(&buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
-        if (dlg.exec() == QDialog::Accepted) {
+        const auto decision = dlg.exec();
+        process.disconnect();
+        if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(2000);
+        }
+        if (decision == QDialog::Accepted) {
             threads = count.value(); useThreads = true;
             interval = stride.value(); previewRate = hz.value();
             cb_modelType->setCurrentIndex(model.currentIndex());

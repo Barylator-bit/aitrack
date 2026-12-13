@@ -325,8 +325,9 @@ void Presenter::run_loop()
             }
             // Absolute deadlines avoid rounding to whole milliseconds. Never sleep
             // an extra period if the camera or inference already set the pace.
-            next = (std::max)(next + period, before);
-            if (next > Clock::now()) std::this_thread::sleep_until(next);
+            next = (std::max)(next + period, before + period/2);
+            while (run && Clock::now() < next)
+                std::this_thread::sleep_until((std::min)(next, Clock::now()+std::chrono::milliseconds(10)));
         }
     } catch (const std::exception& e) { failure = e.what(); }
     catch (...) { failure = "Tracking failed"; }
@@ -604,7 +605,7 @@ void Presenter::calibrate_face(IView& calibration_view)
 				last_valid.pose_valid = true;
 			}
 
-			cv::Mat preview = mat.clone();
+			cv::Mat preview = mat;
 			if (d.face_detected)
 				paint_predictions(preview, d, color_box, color_points_ok);
 
@@ -613,7 +614,7 @@ void Presenter::calibrate_face(IView& calibration_view)
 
 			QApplication::processEvents();
 
-			auto loop_end_time = std::chrono::steady_clock::now();
+			
 			std::this_thread::sleep_until(loop_start_time + frame_duration);
 		}
 		if (frames == 0)

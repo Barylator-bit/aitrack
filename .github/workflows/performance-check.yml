@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: performance-branch
+  group: performance-branch-tests
   cancel-in-progress: true
 jobs:
   build:
@@ -105,6 +105,12 @@ jobs:
           Get-Content "selftest.txt"
           if ($p.ExitCode -ne 0) { throw "Self-test failed (exit code $($p.ExitCode))" }
 
+      - name: Benchmark smoke test (synthetic input)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\AITracker\AITracker.exe" -ArgumentList "--benchmark","60" -WorkingDirectory "dist\AITracker" -RedirectStandardOutput "bench.txt" -NoNewWindow -Wait -PassThru
+          Get-Content bench.txt
+          if ($p.ExitCode -ne 0 -or !(Select-String -Path bench.txt -Pattern '^RECOMMEND [0-3] [124]')) { throw 'Benchmark failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: AITracker-performance-test

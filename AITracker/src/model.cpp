@@ -5,6 +5,7 @@
 #include "opencv2/core/matx.hpp"
 
 #include <math.h>
+#include <limits>
 #include <omp.h>
 
 
@@ -76,6 +77,8 @@ StandardTracker::~StandardTracker()
 void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter)
 {
     face_data.pose_valid = false;
+    face_data.face_detected = false;
+    if (image.empty()) { reset_state(); return; }
     auto& d = face_data;
     const cv::Rect bounds(0,0,image.cols,image.rows);
     const bool reuse = remaining > 0 && !region.empty() && (region & bounds) == region;
@@ -322,8 +325,8 @@ void StandardTracker::proc_heatmaps(float* heatmaps, int x0, int y0, float scale
     for (int landmark = 0; landmark < 66; landmark++)
     {
         int offset = heatmap_size * landmark;
-        int argmax = -100;
-        float maxval = -100;
+        int argmax = 0;
+        float maxval = -std::numeric_limits<float>::infinity();
 
         float* landmark_heatmap = &heatmaps[offset]; // reduce indexing
         for (int i = 0; i < heatmap_size; i++)
