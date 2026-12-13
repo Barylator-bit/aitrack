@@ -1,0 +1,31 @@
+name: Check legacy ONNX graph
+on:
+  push:
+    branches: [performance-2.1]
+    paths: ['.github/workflows/model-check.yml', 'scripts/prepare-model.py']
+permissions:
+  contents: read
+jobs:
+  graph:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            models
+            scripts
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -q onnx==1.17.0 onnxruntime==1.20.1 numpy==1.26.4
+      - run: |
+          python - <<'PY'
+          import onnx
+          m=onnx.load("models/lm_fast_exp1.onnx")
+          print(m.opset_import)
+          for n in m.graph.node:
+              print(n.name, n.op_type, list(n.input), list(n.output), [(a.name,list(a.ints),a.i) for a in n.attribute])
+          print("inputs", [(v.name,[d.dim_value for d in v.type.tensor_type.shape.dim]) for v in m.graph.input])
+          print("weights",[(w.name,list(w.dims)) for w in m.graph.initializer][-15:])
+          print("intermediates",len(m.graph.value_info))
+          PY
