@@ -1,4 +1,8 @@
 #pragma once
+#include <atomic>
+#include <mutex>
+#include <thread>
+#include <QTimer>
 
 #include "model.h"
 
@@ -47,7 +51,14 @@ private:
 	//IPaintableView* calibration_view;
 
 	// Whether the main recognition loop has to be running.
-	bool run = false;
+	std::atomic<bool> run{false}, previewEnabled{false}, finished{false};
+    std::thread worker;
+    QTimer uiTick;
+    std::mutex displayLock;
+    cv::Mat displayFrame, uiFrame;
+    bool displayReady = false, calibrating = false;
+    std::string failure, statusLine;
+    void refresh_tracking();
 	// Whether the main recognition loop has to paint the recognized landmarks
 	bool paint = true;
 
@@ -119,6 +130,7 @@ public:
 
 	Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, std::unique_ptr<ConfigMgr>&& conf_mgr);
 
+	~Presenter();
 	//IPresenter
 	void toggle_tracking();
 	void save_prefs(const ConfigData& data);

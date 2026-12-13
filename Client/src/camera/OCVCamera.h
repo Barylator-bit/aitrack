@@ -6,6 +6,7 @@ class OCVCamera : public Camera
 {
 private:
 	cv::VideoCapture cap;
+	cv::Mat captureFrame;
 	cv::Size size;
 	float w_scale;
 	float exposure, gain;

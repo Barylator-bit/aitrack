@@ -135,6 +135,13 @@ void WindowMain::onTrayActivated(QSystemTrayIcon::ActivationReason reason)
 }
 
 
+void WindowMain::performance_status(const std::string& line)
+{
+    const QString info = QString::fromStdString(line);
+    if (tray_icon) tray_icon->setToolTip(QString("AITracker %1 ").arg(AITRACK_VERSION) + info);
+    setWindowTitle(QString("AITracker %1  ").arg(AITRACK_VERSION) + info);
+}
+
 bool WindowMain::wants_preview() const
 {
     return isVisible() && !isMinimized() && check_video_preview->isChecked();

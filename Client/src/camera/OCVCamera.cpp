@@ -147,7 +147,7 @@ void OCVCamera::stop_camera()
 
 bool OCVCamera::get_frame(uint8_t* buffer)
 {
-	cv::Mat frame;
+    cv::Mat& frame = captureFrame;
 	bool ok = false;
 	try
 	{

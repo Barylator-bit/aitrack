@@ -12,7 +12,8 @@ enum MSG_SEVERITY { CRITICAL, NORMAL };
 
 class IView {
 public:
-	virtual bool wants_preview() const { return true; }
+	virtual void performance_status(const std::string&) {}
+    virtual bool wants_preview() const { return true; }
 	/**
 	* Registers a presenter as an observer of this view
 	*/

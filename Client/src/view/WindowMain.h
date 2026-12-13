@@ -53,7 +53,8 @@ public:
 	void notify(IView *self);
 
 	//IPaintable
-	bool wants_preview() const override;
+	void performance_status(const std::string&) override;
+    bool wants_preview() const override;
 	void paint_video_frame(cv::Mat& img);
 
 private:

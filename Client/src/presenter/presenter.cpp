@@ -1,4 +1,6 @@
 #include <chrono>
+#include <condition_variable>
+#include <omp.h>
 #include <memory>
 #include <string.h>
 #include <algorithm>
@@ -27,6 +29,7 @@ Presenter::Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, s
 	state = this->conf_mgr->getConfig();
 
 	this->view = &view;
+    QObject::connect(&uiTick, &QTimer::timeout, &uiTick, [this]{ refresh_tracking(); });
 
 	this->view->connect_presenter(this);
 
@@ -198,217 +201,167 @@ bool Presenter::tracker_ready()
 
 void Presenter::run_loop()
 {
-	FaceData d = FaceData();
+    using Clock = std::chrono::steady_clock;
+    const auto cam = all_cameras[state.selected_camera];
+    const auto box = color_to_bgr(state.color_box, "#0A84FF");
+    const auto good = color_to_bgr(state.color_points_ok, "#30D158");
+    const auto bad = color_to_bgr(state.color_points_rejected, "#FFA500");
+    const auto period = std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(1.0 / (std::max)(1, state.video_fps)));
+    const auto previewPeriod = std::chrono::microseconds(66667);
+    // Producer, mailbox and consumer each own a different allocation.
+    cv::Mat writing(cam->height, cam->width, CV_8UC3);
+    cv::Mat latest(writing.size(), writing.type()), image(writing.size(), writing.type());
+    cv::Mat rgb;
+    std::mutex lock;
+    std::condition_variable changed;
+    bool pending = false;
+    Clock::time_point captured;
+    std::atomic<int> replaced{0}, missed{0};
+    std::string cameraError;
+    t->reset_state();
+    std::thread capture([&] {
+        try {
+            cam->start_camera();
+            auto last = Clock::now();
+            while (run) {
+                if (!cam->get_frame(writing.data)) {
+                    ++missed;
+                    if (Clock::now() - last > std::chrono::seconds(3))
+                        throw std::runtime_error("No camera frames for 3 seconds");
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    continue;
+                }
+                last = Clock::now();
+                {
+                    std::lock_guard<std::mutex> guard(lock);
+                    if (pending) ++replaced;
+                    std::swap(writing, latest);
+                    captured = last;
+                    pending = true;
+                }
+                changed.notify_one();
+            }
+        } catch (const std::exception& e) { cameraError = e.what(); }
+        catch (...) { cameraError = "Camera error"; }
+        run = false;
+        changed.notify_one();
+        try { cam->stop_camera(); }
+        catch (...) { if (cameraError.empty()) cameraError = "Camera shutdown failed"; }
+    });
+    try {
+        FaceData d{};
+        double packet[6]{};
+        auto start = Clock::now(), next = start, previewDue = start, valid = start;
+        bool resetNeeded = false;
+        int frames = 0, faces = 0, accepted = 0, previews = 0, reprojCount = 0;
+        double inference = 0, reproj = 0, worstReproj = 0;
+        std::vector<double> latency;
+        latency.reserve(256);
+        const bool debug = std::getenv("AITRACK_DEBUG_FRAMES") != nullptr;
+        while (run) {
+            Clock::time_point stamp;
+            {
+                std::unique_lock<std::mutex> guard(lock);
+                changed.wait_for(guard, std::chrono::milliseconds(50), [&]{ return pending || !run; });
+                if (!run) break;
+                if (!pending) continue;
+                std::swap(image, latest);
+                pending = false;
+                stamp = captured;
+            }
+            const auto before = Clock::now();
+            t->predict(image, d, filter);
+            const auto after = Clock::now();
+            if (!run) break;
+            const bool ok = d.face_detected && d.pose_valid;
+            if (ok) {
+                valid = after;
+                resetNeeded = true;
+                update_tracking_data(d);
+                send_data(packet);
+                latency.push_back(std::chrono::duration<double, std::milli>(Clock::now()-stamp).count());
+                ++accepted;
+            } else if (resetNeeded && after-valid > std::chrono::seconds(1)) {
+                t->reset_state();
+                resetNeeded = false;
+            }
+            if (d.face_detected) {
+                ++faces;
+                const double err = t->get_last_reprojection_error();
+                if (err >= 0) { reproj += err; ++reprojCount; worstReproj = (std::max)(worstReproj, err); }
+            }
+            const double ms = std::chrono::duration<double, std::milli>(after-before).count();
+            inference += ms;
+            ++frames;
+            if (debug) std::cout << "[Frame] tracking_ms=" << ms << " pose=" << ok << '\n';
+            if (previewEnabled && after >= previewDue) {
+                previewDue = (std::max)(previewDue+previewPeriod, after+previewPeriod/2);
+                if (d.face_detected) paint_predictions(image, d, box, ok ? good : bad);
+                cv::cvtColor(image, rgb, cv::COLOR_BGR2RGB);
+                std::lock_guard<std::mutex> guard(displayLock);
+                std::swap(rgb, displayFrame);
+                displayReady = true;
+                ++previews;
+            }
+            const double elapsed = std::chrono::duration<double>(after-start).count();
+            if (elapsed >= 1.0) {
+                std::sort(latency.begin(), latency.end());
+                const double p95 = latency.empty() ? -1 : latency[(95*latency.size()-1)/100];
+                char stats[512], title[144];
+                std::snprintf(title, sizeof(title), "%.1f FPS | AI %.2f ms | UDP p95 %.2f ms | rejected %d",
+                              frames/elapsed, inference/frames, p95, faces-accepted);
+                std::snprintf(stats, sizeof(stats), "[Stats] %s | face %d/%d, pose ok %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d | replaced %d",
+                    title, faces, frames, accepted, reproj/(std::max)(1,reprojCount), worstReproj,
+                    previews/elapsed, missed.exchange(0), replaced.exchange(0));
+                std::cout << stats << std::endl;
+                logger->info("{}", stats);
+                { std::lock_guard<std::mutex> guard(displayLock); statusLine = title; }
+                frames = faces = accepted = previews = reprojCount = 0;
+                inference = reproj = worstReproj = 0;
+                latency.clear();
+                start = after;
+            }
+            // Absolute deadlines avoid rounding to whole milliseconds. Never sleep
+            // an extra period if the camera or inference already set the pace.
+            next = (std::max)(next + period, before);
+            if (next > Clock::now()) std::this_thread::sleep_until(next);
+        }
+    } catch (const std::exception& e) { failure = e.what(); }
+    catch (...) { failure = "Tracking failed"; }
+    run = false;
+    capture.join();
+    if (failure.empty()) failure = cameraError;
+    t->reset_state();
+}
 
-	auto cam = all_cameras[state.selected_camera];
-
-	int video_frame_buff_size = cam->width * cam->height * 3;
-	auto video_tex_pixels = std::make_unique<uint8_t[]>(video_frame_buff_size);
-
-
-	// Kolory podglądu z Configuration (prefs.ini)
-	const cv::Scalar color_box = color_to_bgr(state.color_box, "#0A84FF");
-	const cv::Scalar color_points_ok = color_to_bgr(state.color_points_ok, "#30D158");
-	const cv::Scalar color_points_rejected = color_to_bgr(state.color_points_rejected, "#FFA500");
-
-	double buffer_data[6];
-
-	// Etap 2: podgląd odświeżany najwyżej ~15 razy na sekundę. Śledzenie i wysyłka do OpenTracka
-	// dalej idą z każdą klatką kamery - ograniczenie dotyczy tylko obrazka w oknie.
-	// Próg 55 ms (nie 66): przy kamerze ~15 kl/s klatki przychodzą co ~66 ms z wahaniami,
-	// a próg równy odstępowi gubił co drugą klatkę podglądu (pomiar czasy_2: 7.5 zamiast 15).
-	// Przy 30 kl/s wychodzi co druga klatka (15/s), przy 15 kl/s i mniej - każda.
-	const std::chrono::milliseconds preview_interval(55);
-	auto last_preview_time = std::chrono::steady_clock::now() - preview_interval;
-
-	// Etap 2: diagnostyka raz na sekundę (średnie z ostatniej sekundy) zamiast linii przy każdej klatce.
-	// Linia na klatkę jak dawniej: zmienna środowiskowa AITRACK_DEBUG_FRAMES=1.
-	const bool per_frame_log = std::getenv("AITRACK_DEBUG_FRAMES") != nullptr;
-	struct Stats
-	{
-		int frames = 0, faces = 0, poses_ok = 0, poses_rejected = 0, previews = 0, missed = 0;
-		long long camera_ms = 0, tracking_ms = 0, other_ms = 0;
-		double reproj_sum = 0.0, reproj_max = 0.0;
-		int reproj_n = 0;
-	};
-	Stats stats;
-	auto stats_start = std::chrono::steady_clock::now();
-	auto flush_stats = [&](std::chrono::steady_clock::time_point now, bool force)
-	{
-		const double secs = std::chrono::duration<double>(now - stats_start).count();
-		if (!force && secs < 1.0)
-			return;
-		if (stats.frames > 0 || stats.missed > 0)
-		{
-			const int n = (std::max)(1, stats.frames);
-			char line[400];
-			std::snprintf(line, sizeof(line),
-				"[Stats] %.1f s: %.1f fps | camera %lld ms, tracking %lld ms, other %lld ms (avg) | face %d/%d, pose ok %d, rejected %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d",
-				secs, stats.frames / secs,
-				stats.camera_ms / n, stats.tracking_ms / n, stats.other_ms / n,
-				stats.faces, stats.frames, stats.poses_ok, stats.poses_rejected,
-				stats.reproj_n ? stats.reproj_sum / stats.reproj_n : -1.0, stats.reproj_n ? stats.reproj_max : -1.0,
-				stats.previews / secs, stats.missed);
-			std::cout << line << std::endl;
-		}
-		stats = Stats();
-		stats_start = now;
-	};
-
-	// Bez nowej klatki przez tyle czasu uznajemy kamerę za niedziałającą i kończymy sesję.
-	const std::chrono::milliseconds camera_timeout(3000);
-	// Bez wiarygodnej pozycji przez tyle czasu zerujemy stan solvera i filtra.
-	const std::chrono::milliseconds face_lost_reset(1000);
-
-	bool camera_failed = false;
-	std::string fail_reason;
-
-	this->logger->info("Starting camera {} capture", state.selected_camera);
-
-	try 
-	{
-		cam->start_camera();
-		this->logger->info("Camera {} started capturing", state.selected_camera);
-
-		// Nowa sesja zaczyna od czystego stanu solvera i filtra.
-		t->reset_state();
-
-		std::chrono::milliseconds frame_duration(1000 / (std::max)(1, state.video_fps));
-		auto last_good_frame = std::chrono::steady_clock::now();
-		auto last_valid_pose = last_good_frame;
-		bool state_needs_reset = false;
-		int missed_frames = 0;
-
-		while(run)
-		{
-			auto loop_start_time = std::chrono::steady_clock::now();
-			const bool got_frame = cam->get_frame(video_tex_pixels.get());
-			auto camera_done_time = std::chrono::steady_clock::now();
-
-			if (!got_frame)
-			{
-				// Brak nowej klatki: nie liczymy niczego na starym obrazie i nic nie wysyłamy.
-				missed_frames++;
-				stats.missed++;
-				flush_stats(camera_done_time, false);
-				if (camera_done_time - last_good_frame > camera_timeout)
-				{
-					camera_failed = true;
-					fail_reason = "The camera stopped delivering images.";
-					break;
-				}
-				QApplication::processEvents();
-				QThread::msleep(10);
-				continue;
-			}
-			last_good_frame = camera_done_time;
-
-			cv::Mat mat(cam->height, cam->width, CV_8UC3, video_tex_pixels.get());
-
-			t->predict(mat, d, this->filter);
-			auto tracking_done_time = std::chrono::steady_clock::now();
-
-			// Do OpenTracka idzie wyłącznie wiarygodna pozycja.
-			const bool pose_ok = d.face_detected && d.pose_valid;
-			if (pose_ok)
-			{
-				last_valid_pose = tracking_done_time;
-				state_needs_reset = true;
-				update_tracking_data(d);
-				send_data(buffer_data);
-			}
-			else if (state_needs_reset && tracking_done_time - last_valid_pose > face_lost_reset)
-			{
-				// Dłuższa utrata twarzy: następna pozycja nie startuje od nieaktualnej.
-				t->reset_state();
-				state_needs_reset = false;
-			}
-
-			if (paint && view->wants_preview() && tracking_done_time - last_preview_time >= preview_interval)
-			{
-				last_preview_time = tracking_done_time;
-				stats.previews++;
-				// Inference has finished. The next capture overwrites this whole buffer.
-				cv::Mat preview = mat;
-				if (d.face_detected)
-					paint_predictions(preview, d, color_box, pose_ok ? color_points_ok : color_points_rejected);
-				cv::cvtColor(preview, preview, cv::COLOR_BGR2RGB);
-				this->view->paint_video_frame(preview);
-			}
-
-			QApplication::processEvents();
-
-			auto loop_end_time = std::chrono::steady_clock::now();
-			std::chrono::milliseconds loop_duration = std::chrono::duration_cast<std::chrono::milliseconds>(loop_end_time - loop_start_time);
-			if (loop_duration < frame_duration)
-				QThread::msleep((frame_duration - loop_duration).count());
-//#ifdef _DEBUG
-			// camera   = czekanie na klatkę z kamery
-			// tracking = wykrycie twarzy + punkty twarzy + solver
-			// other    = rysowanie podglądu, wysyłka UDP, obsługa okna
-			auto camera_ms = std::chrono::duration_cast<std::chrono::milliseconds>(camera_done_time - loop_start_time).count();
-			auto tracking_ms = std::chrono::duration_cast<std::chrono::milliseconds>(tracking_done_time - camera_done_time).count();
-			auto other_ms = std::chrono::duration_cast<std::chrono::milliseconds>(loop_end_time - tracking_done_time).count();
-			stats.frames++;
-			stats.camera_ms += camera_ms;
-			stats.tracking_ms += tracking_ms;
-			stats.other_ms += other_ms;
-			if (d.face_detected) stats.faces++;
-			if (pose_ok) stats.poses_ok++;
-			else if (d.face_detected) stats.poses_rejected++;
-			if (d.face_detected)
-			{
-				const double rp = t->get_last_reprojection_error();
-				if (rp >= 0.0)
-				{
-					stats.reproj_sum += rp;
-					stats.reproj_n++;
-					stats.reproj_max = (std::max)(stats.reproj_max, rp);
-				}
-			}
-
-			if (per_frame_log)
-				std::cout << "Iteration took: " << (int)(loop_duration.count()) << " ms"
-					<< "  (camera: " << (int)camera_ms
-					<< " ms, tracking: " << (int)tracking_ms
-					<< " ms, other: " << (int)other_ms
-					<< " ms, face: " << (d.face_detected ? "yes" : "no")
-					<< ", pose: " << (pose_ok ? "ok" : (d.face_detected ? "rejected" : "-"))
-					<< ", reproj: " << t->get_last_reprojection_error()
-					<< ", missed frames: " << missed_frames << ")" << '\n';
-
-			flush_stats(loop_end_time, false);
-//#endif
-		}
-	}
-	catch (std::exception& ex) {
-		this->logger->error(ex.what());
-		camera_failed = true;
-		fail_reason = std::string("Camera error: ") + ex.what();
-	}
-	flush_stats(std::chrono::steady_clock::now(), true);
-	std::cout.flush();
-
-	try
-	{
-		cam->stop_camera();
-	}
-	catch (std::exception& ex) {
-		this->logger->error(ex.what());
-	}
-	t->reset_state();
-	this->logger->info("Stop camera {} capture", state.selected_camera);
-
-	if (camera_failed)
-	{
-		// Sesja kończy się sama: kamera jest zwolniona, a Start można nacisnąć ponownie.
-		this->logger->error("Tracking stopped: {}", fail_reason);
-		run = false;
-		view->set_tracking_mode(false);
-		std::string msg = "Tracking stopped. " + fail_reason +
-			"\nCheck that the camera is connected and not used by another program, then press Start tracking again.";
-		view->show_message(msg.c_str(), MSG_SEVERITY::CRITICAL);
-	}
+void Presenter::refresh_tracking()
+{
+    if (finished) {
+        uiTick.stop();
+        worker.join();
+        displayFrame.release();
+        displayReady = false;
+        statusLine.clear();
+        view->performance_status("");
+        view->set_tracking_mode(false);
+        if (!failure.empty()) {
+            logger->error("Tracking stopped: {}", failure);
+            view->show_message(failure.c_str(), MSG_SEVERITY::CRITICAL);
+        }
+        return;
+    }
+    previewEnabled = paint && view->wants_preview();
+    cv::Mat frame;
+    std::string status;
+    {
+        std::lock_guard<std::mutex> guard(displayLock);
+        if (displayReady && previewEnabled) { std::swap(uiFrame, displayFrame); frame = uiFrame; }
+        displayReady = false;
+        status.swap(statusLine);
+    }
+    if (!status.empty()) view->performance_status(status);
+    if (!frame.empty()) view->paint_video_frame(frame);
 }
 
 void Presenter::paint_predictions(cv::Mat& image, const FaceData& face_data, const cv::Scalar& color_bbox, const cv::Scalar& color_landmarks)
@@ -498,17 +451,48 @@ void Presenter::send_data(double* buffer_data)
 
 void Presenter::toggle_tracking()
 {
-	if (!run && !tracker_ready())
-		return;
-	run = !run;
-	view->set_tracking_mode(run);
-	if (run)
-		run_loop();
+    if (calibrating) return;
+    if (worker.joinable()) { run = false; return; }
+    if (!tracker_ready()) return;
+    failure.clear();
+    previewEnabled = paint && view->wants_preview();
+    run = true;
+    finished = false;
+    try {
+        worker = std::thread([this] {
+            try {
+                if (state.onnx_set_num_threads) omp_set_num_threads(state.onnx_num_threads);
+                run_loop();
+            }
+            catch (const std::exception& e) { failure = e.what(); }
+            catch (...) { failure = "Cannot start tracking"; }
+            run = false;
+            finished = true;
+        });
+    } catch (const std::exception& e) {
+        run = false;
+        view->show_message(e.what(), MSG_SEVERITY::CRITICAL);
+        return;
+    }
+    view->set_tracking_mode(true);
+    uiTick.start(16);
 }
 
 void Presenter::save_prefs(const ConfigData& data)
 {
-	this->logger->info("Saving prefs");
+	if (worker.joinable()) {
+        // Only the preview checkbox remains editable during capture.
+        paint = state.show_video_feed = data.show_video_feed;
+        previewEnabled = paint && view->wants_preview();
+        ConfigData saved = conf_mgr->getConfig();
+        saved.model_names = state.model_names;
+        saved.num_cameras_detected = state.num_cameras_detected;
+        saved.show_video_feed = paint;
+        conf_mgr->updateConfig(saved);
+        view->update_view_state(saved);
+        return;
+    }
+    this->logger->info("Saving prefs");
 
 	// Disable painting parts from the run loop if needed
 	this->paint = data.show_video_feed;
@@ -555,7 +539,10 @@ void Presenter::save_prefs(const ConfigData& data)
 
 void Presenter::calibrate_face(IView& calibration_view)
 {
-	std::cout << "Calibration" << std::endl;
+	if (worker.joinable() || calibrating) return;
+    calibrating = true;
+    struct ResetFlag { bool& flag; ~ResetFlag() { flag = false; } } resetFlag{calibrating};
+    std::cout << "Calibration" << std::endl;
 	if (!tracker_ready())
 	{
 		calibration_view.set_visible(false);
@@ -685,7 +672,8 @@ cv::Scalar Presenter::color_to_bgr(const std::string& hex, const char* fallback)
 
 void Presenter::restore_defaults()
 {
-	this->logger->info("Restoring factory settings");
+	if (worker.joinable() || calibrating) return;
+    this->logger->info("Restoring factory settings");
 
 	ConfigData d = ConfigData::getGenericConfig();
 	// Dane o środowisku, nie ustawienia - zostają.
@@ -713,13 +701,13 @@ void Presenter::sync_ui_inputs()
 	this->view->update_view_state(state);
 }
 
+Presenter::~Presenter() { close_program(); }
+
 void Presenter::close_program()
 {
-	//Assure we stop tracking loop.
-	run = false;
-	// Assure all cameras are released (some cameras have a "recording LED" which can be annoying to have on)
-	for(std::shared_ptr<Camera> cam : all_cameras)
-		cam->stop_camera();
+    uiTick.stop();
+    run = false;
+    if (worker.joinable()) worker.join();
 }
 
 void Presenter::on_update_check_completed(bool update_exists)
