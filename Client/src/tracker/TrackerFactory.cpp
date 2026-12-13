@@ -16,7 +16,7 @@ std::unique_ptr<TrackerWrapper> TrackerFactory::buildTracker(
 	TRACKER_TYPE type,
 	float x_scale,
 	float y_scale,
-	float z_scale)
+	float z_scale, int threads)
 {
 	std::string landmark_path = model_dir;
 	std::string detect_path = model_dir + "detection.onnx";
@@ -74,13 +74,13 @@ std::unique_ptr<TrackerWrapper> TrackerFactory::buildTracker(
 			std::unique_ptr<SimplePositionSolver> solver = std::make_unique<SimplePositionSolver>(
 				im_width, im_height, -2, -2, distance, complex_solver, fov, x_scale, y_scale, z_scale
 				);
-			t = std::make_unique<EfficientTracker>( std::move(solver), detect_wstr, landmark_wstr);
+			t = std::make_unique<EfficientTracker>( std::move(solver), detect_wstr, landmark_wstr, threads);
 		}
 		else {		
 			std::unique_ptr<PositionSolver> solver = std::make_unique<PositionSolver>(
 				im_width, im_height, -2, -2, distance, complex_solver, fov, x_scale, y_scale, z_scale
 			);
-			t = std::make_unique<StandardTracker>(std::move(solver), detect_wstr, landmark_wstr);
+			t = std::make_unique<StandardTracker>(std::move(solver), detect_wstr, landmark_wstr, threads);
 		}
 	}
 	catch (const std::exception& e)

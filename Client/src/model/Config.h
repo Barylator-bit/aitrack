@@ -36,6 +36,8 @@ struct ConfigData
 	int onnx_env_threads;
 	bool onnx_set_num_threads;
 	int onnx_num_threads;
+    int detection_interval = 1;
+    int preview_fps = 15;
 	bool onnx_set_dynamic;
 	int onnx_dynamic;
 

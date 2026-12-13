@@ -29,10 +29,10 @@ $packages = @(
         Sha256 = 'd3087e7d09ec4e463f5f4b394dcfec0b90e835545318af1a75575de59d2dfaac'
     },
     @{
-        Name   = 'ONNX Runtime 1.4.0 (NuGet Microsoft.ML.OnnxRuntime)'
-        Url    = 'https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime/1.4.0'
-        File   = 'microsoft.ml.onnxruntime.1.4.0.nupkg'
-        Sha256 = '125a38d94d9c35f582896d2cae17150cbff41e45f12711b42e3211c3e05b4c80'
+        Name   = 'ONNX Runtime 1.20.1 (NuGet Microsoft.ML.OnnxRuntime)'
+        Url    = 'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.20.1/microsoft.ml.onnxruntime.1.20.1.nupkg'
+        File   = 'microsoft.ml.onnxruntime.1.20.1.nupkg'
+        Sha256 = '9c32108e9a1c78b090a95c2a219f244dd5f067d4caf68fb0f967103f3f20839c'
     }
 )
 

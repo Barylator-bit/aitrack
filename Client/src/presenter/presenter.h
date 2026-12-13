@@ -32,6 +32,7 @@ private:
 	// Zmiana któregokolwiek wymaga przebudowy, nie tylko zmiana modelu.
 	struct TrackerGeometry
 	{
+		int threads = 1;
 		int camera = -1, width = 0, height = 0;
 		double fov = 0.0, scale_x = 0.0;
 	} built_geometry;

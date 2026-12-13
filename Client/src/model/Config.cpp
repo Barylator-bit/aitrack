@@ -76,6 +76,8 @@ void ConfigMgr::updateConfig(const ConfigData& data)
 	conf.setValue("onnx_env_threads", data.onnx_env_threads);
 	conf.setValue("onnx_set_num_threads", data.onnx_set_num_threads);
 	conf.setValue("onnx_num_threads", data.onnx_num_threads);
+    conf.setValue("detection_interval", data.detection_interval);
+    conf.setValue("preview_fps", data.preview_fps);
 	conf.setValue("onnx_set_dynamic", data.onnx_set_dynamic);
 	conf.setValue("onnx_dynamic", data.onnx_dynamic);
 
@@ -124,7 +126,11 @@ ConfigData ConfigMgr::getConfig()
 	c.color_points_ok = conf.value("preview_color_points_ok", "#30D158").toString().toStdString();
 	c.color_points_rejected = conf.value("preview_color_points_rejected", "#FFA500").toString().toStdString();
 
-	normalize(c);
+	c.detection_interval = conf.value("detection_interval",1).toInt();
+    c.preview_fps = conf.value("preview_fps",15).toInt();
+    if (c.detection_interval < 1 || c.detection_interval > 8) c.detection_interval = 1;
+    if (c.preview_fps < 1 || c.preview_fps > 30) c.preview_fps = 15;
+    normalize(c);
 	return c;
 }
 

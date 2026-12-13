@@ -39,7 +39,7 @@ class StandardTracker : public ITracker
 {
 
 public:
-	StandardTracker(std::unique_ptr<PositionSolver>&& solver, std::wstring& detection_model_path, std::wstring& landmark_model_path);
+	StandardTracker(std::unique_ptr<PositionSolver>&& solver, std::wstring& detection_model_path, std::wstring& landmark_model_path, int threads = 1);
 	virtual ~StandardTracker();
 
 	virtual void predict(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter = {});
@@ -59,8 +59,7 @@ protected:
     cv::Mat smallFace, netBytes, netFloat, netInput;
     bool estimate(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter);
     ImageProcessor improc;
-	Ort::AllocatorWithDefaultOptions allocator = {};
-	const OrtMemoryInfo* memory_info;
+	Ort::MemoryInfo memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
 
 	std::string detection_model_path;
 	std::shared_ptr<Ort::Env> enviro;
@@ -99,7 +98,7 @@ private:
 class EfficientTracker: public StandardTracker
 {
 public:
-	EfficientTracker(std::unique_ptr<PositionSolver> solver, std::wstring& detection_model_path, std::wstring& landmark_model_path);
+	EfficientTracker(std::unique_ptr<PositionSolver> solver, std::wstring& detection_model_path, std::wstring& landmark_model_path, int threads = 1);
 
 protected:
 	virtual void detect_landmarks(const cv::Mat& image, int x0, int y0, float scale_x, float scale_y, FaceData& face_data) override;

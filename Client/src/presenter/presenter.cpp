@@ -144,6 +144,7 @@ void Presenter::init_tracker(int type)
 
 	TrackerGeometry g;
 	g.camera = state.selected_camera;
+    g.threads = state.onnx_set_num_threads ? state.onnx_num_threads : 1;
 	g.width = all_cameras[state.selected_camera]->width;
 	g.height = all_cameras[state.selected_camera]->height;
 	g.fov = state.camera_fov;
@@ -153,7 +154,7 @@ void Presenter::init_tracker(int type)
 	// FOV, skala głowy). W oryginale przy tym samym modelu zmieniała się tylko odległość,
 	// a solver dalej liczył z macierzą kamery dla starej rozdzielczości i FOV.
 	const bool geometry_changed =
-		g.camera != built_geometry.camera || g.width != built_geometry.width ||
+		g.threads != built_geometry.threads || g.camera != built_geometry.camera || g.width != built_geometry.width ||
 		g.height != built_geometry.height || g.fov != built_geometry.fov ||
 		g.scale_x != built_geometry.scale_x;
 
@@ -173,7 +174,7 @@ void Presenter::init_tracker(int type)
 			newtype,
 			(float)g.scale_x,
 			1,//state.head_scale_y,
-			1//state.head_scale_z
+			1, g.threads
 		);
 		built_geometry = g;
 
@@ -208,7 +209,7 @@ void Presenter::run_loop()
     const auto bad = color_to_bgr(state.color_points_rejected, "#FFA500");
     const auto period = std::chrono::duration_cast<Clock::duration>(
         std::chrono::duration<double>(1.0 / (std::max)(1, state.video_fps)));
-    const auto previewPeriod = std::chrono::microseconds(66667);
+    const auto previewPeriod = std::chrono::microseconds(1000000 / state.preview_fps);
     // Producer, mailbox and consumer each own a different allocation.
     cv::Mat writing(cam->height, cam->width, CV_8UC3);
     cv::Mat latest(writing.size(), writing.type()), image(writing.size(), writing.type());
@@ -219,7 +220,7 @@ void Presenter::run_loop()
     Clock::time_point captured;
     std::atomic<int> replaced{0}, missed{0};
     std::string cameraError;
-    t->reset_state();
+    t->set_interval(state.detection_interval);
     std::thread capture([&] {
         try {
             cam->start_camera();
@@ -510,7 +511,11 @@ void Presenter::save_prefs(const ConfigData& data)
 	int port = data.port;
 	init_sender(ip_str, port);
 
-	state.selected_camera = data.selected_camera;
+	state.onnx_num_threads = data.onnx_num_threads;
+    state.onnx_set_num_threads = data.onnx_set_num_threads;
+    state.detection_interval = data.detection_interval;
+    state.preview_fps = data.preview_fps;
+    state.selected_camera = data.selected_camera;
 	state.cam_exposure = data.cam_exposure;
 	state.cam_gain = data.cam_gain;
 	state.camera_fov = data.camera_fov;
@@ -570,9 +575,8 @@ void Presenter::calibrate_face(IView& calibration_view)
 	{
 		cam->start_camera();
 		this->logger->info("Camera {} started capturing", state.selected_camera);
-		t->reset_state();
-
-		std::chrono::milliseconds frame_duration(1000 / (std::max)(1, state.video_fps));
+		t->set_interval(1);
+        const auto frame_duration = std::chrono::duration<double>(1.0/(std::max)(1,state.video_fps));
 		auto calibration_start = std::chrono::steady_clock::now();
 
 		// 10 klatek z kamery, najwyżej 5 sekund.
@@ -610,9 +614,7 @@ void Presenter::calibrate_face(IView& calibration_view)
 			QApplication::processEvents();
 
 			auto loop_end_time = std::chrono::steady_clock::now();
-			std::chrono::milliseconds loop_duration = std::chrono::duration_cast<std::chrono::milliseconds>(loop_end_time - loop_start_time);
-			if (loop_duration < frame_duration)
-				QThread::msleep((frame_duration - loop_duration).count());
+			std::this_thread::sleep_until(loop_start_time + frame_duration);
 		}
 		if (frames == 0)
 			camera_error = true;

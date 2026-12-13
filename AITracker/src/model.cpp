@@ -20,7 +20,7 @@ float inline logit(float p)
 }
 
 
-StandardTracker::StandardTracker(std::unique_ptr<PositionSolver>&& solver, std::wstring& detection_model_path, std::wstring& landmark_model_path):
+StandardTracker::StandardTracker(std::unique_ptr<PositionSolver>&& solver, std::wstring& detection_model_path, std::wstring& landmark_model_path, int threads) :
     improc(),
     detection_input_node_names{ "input" },
     detection_output_node_names{ "output", "maxpool" },
@@ -29,15 +29,16 @@ StandardTracker::StandardTracker(std::unique_ptr<PositionSolver>&& solver, std::
 {
     this->solver = std::move(solver);
 
-    memory_info = allocator.GetInfo();
+    
 
     enviro = SessionSingleton::getInstance().enviro;
 
     auto session_options = Ort::SessionOptions();
-    session_options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
+    session_options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     session_options.SetInterOpNumThreads(1);
-    session_options.SetIntraOpNumThreads(1);
-    session_options.SetExecutionMode(ExecutionMode::ORT_PARALLEL);
+    session_options.SetIntraOpNumThreads(threads);
+    session_options.AddConfigEntry("session.intra_op.allow_spinning", "0");
+    session_options.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
 
    // Landmark detector
     session_lm = std::make_unique<Ort::Session>(*enviro, 
@@ -379,8 +380,8 @@ const int64_t* StandardTracker::get_landmark_input_dims()
 * 
 */
 
-EfficientTracker::EfficientTracker(std::unique_ptr<PositionSolver> solver, std::wstring& detection_model_path, std::wstring& landmark_model_path) :
-     StandardTracker(std::move(solver), detection_model_path, landmark_model_path)
+EfficientTracker::EfficientTracker(std::unique_ptr<PositionSolver> solver, std::wstring& detection_model_path, std::wstring& landmark_model_path, int threads) :
+     StandardTracker(std::move(solver), detection_model_path, landmark_model_path, threads)
 {  
     tensor_input_dims[0] = 1;
     tensor_input_dims[1] = 1;

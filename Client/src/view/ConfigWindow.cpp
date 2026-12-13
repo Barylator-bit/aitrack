@@ -1,4 +1,8 @@
 #include "ConfigWindow.h"
+#include <QDialog>
+#include <QFormLayout>
+#include <QDialogButtonBox>
+#include <QComboBox>
 #include <string>
 
 #include <QDesktopServices>
@@ -78,7 +82,43 @@ ConfigWindow::ConfigWindow(IRootView *prev_window, QWidget *parent)
 	check_auto_update->hide();
 
 	// 4) Przywracanie ustawień fabrycznych - obok Apply (Apply zwężony).
-	btn_apply->setGeometry(190, 375, 360, 34);
+	btn_apply->setGeometry(370, 375, 180, 34);
+    performanceButton = new QPushButton("Performance...", this);
+    performanceButton->setGeometry(190,375,170,34);
+    connect(performanceButton, &QPushButton::clicked, this, [this] {
+        QDialog dlg(this);
+        dlg.setWindowTitle("Performance");
+        QFormLayout form(&dlg);
+        QComboBox profile, model;
+        profile.addItems({"Custom","Eco","Gaming","Quality"});
+        for (int i=0; i<cb_modelType->count(); ++i) model.addItem(cb_modelType->itemText(i));
+        model.setCurrentIndex(cb_modelType->currentIndex());
+        QSpinBox count, stride, hz;
+        count.setRange(1,64); count.setValue(useThreads ? threads : 1);
+        stride.setRange(1,8); stride.setValue(interval);
+        hz.setRange(1,30); hz.setValue(previewRate);
+        form.addRow("Preset", &profile);
+        form.addRow("Model", &model);
+        form.addRow("ONNX CPU threads", &count);
+        form.addRow("Detect every N frames", &stride);
+        form.addRow("Preview FPS", &hz);
+        connect(&profile, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg, [&](int i){
+            if (i<1) return;
+            count.setValue(i==1 ? 1 : i==2 ? 2 : 4);
+            stride.setValue(i==1 ? 8 : i==2 ? 5 : 2);
+            hz.setValue(i==1 ? 5 : i==2 ? 15 : 30);
+            model.setCurrentIndex(i==1 ? 3 : i==2 ? 0 : 1);
+        });
+        QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        form.addRow(&buttons);
+        connect(&buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+        connect(&buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+        if (dlg.exec() == QDialog::Accepted) {
+            threads = count.value(); useThreads = true;
+            interval = stride.value(); previewRate = hz.value();
+            cb_modelType->setCurrentIndex(model.currentIndex());
+        }
+    });
 	QPushButton* btn_defaults = new QPushButton(QString("Restore defaults"), this);
 	btn_defaults->setGeometry(10, 375, 170, 34);
 	btn_defaults->setToolTip(QString("Restores factory settings, including the face calibration."));
@@ -173,12 +213,17 @@ IView* ConfigWindow::get_calibration_window()
 
 void ConfigWindow::set_tracking_mode(bool is_tracking)
 {
-	set_enabled(!is_tracking);
+	performanceButton->setDisabled(is_tracking);
+    set_enabled(!is_tracking);
 }
 
 ConfigData ConfigWindow::get_inputs()
 {
 	ConfigData conf = ConfigData();
+    conf.onnx_num_threads = threads;
+    conf.onnx_set_num_threads = useThreads;
+    conf.detection_interval = interval;
+    conf.preview_fps = previewRate;
 	// Gain/exposure nie są już ustawiane z AITracka (sekcja ukryta) - zawsze "auto".
 	conf.cam_gain = -1;
 	conf.cam_exposure = -1;
@@ -209,6 +254,10 @@ ConfigData ConfigWindow::get_inputs()
 void ConfigWindow::update_view_state(ConfigData conf)
 {
 	saved_conf = conf;
+    threads = conf.onnx_num_threads;
+    useThreads = conf.onnx_set_num_threads;
+    interval = conf.detection_interval;
+    previewRate = conf.preview_fps;
 	has_saved_conf = true;
 
 	// Sekcja "Custom brightness" jest ukryta - zawsze odznaczona.

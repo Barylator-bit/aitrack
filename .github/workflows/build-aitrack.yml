@@ -58,7 +58,7 @@ jobs:
       - name: MSBuild
         uses: microsoft/setup-msbuild@v3
 
-      # Zależności (OpenCV 4.6.0, libusb 1.0.23, ONNX Runtime 1.4.0) - jeden skrypt,
+      # Zależności (OpenCV 4.6.0, libusb 1.0.23, ONNX Runtime 1.20.1) - jeden skrypt,
       # każdy plik sprawdzany sumą SHA256. Projekt używa QtMsBuild z repozytorium,
       # więc rozszerzenie Qt do Visual Studio nie jest instalowane (oszczędza ok. 6 min).
       - name: Zależności (z sumami SHA256)

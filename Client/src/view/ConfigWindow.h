@@ -42,6 +42,9 @@ protected:
 
 private:
 	Ui::ConfigWindow ui;
+    int threads = 1, interval = 1, previewRate = 15;
+    bool useThreads = true;
+    QPushButton* performanceButton = nullptr;
 
 	IPresenter* presenter = nullptr;
 

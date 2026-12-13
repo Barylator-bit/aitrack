@@ -21,6 +21,8 @@
 #include "version.h"
 
 #include <chrono>
+#include <limits>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <opencv2/core.hpp>
@@ -85,7 +87,27 @@ static int run_self_test()
 
 	std::cout << "[SelfTest] AITracker " << AITRACK_VERSION << std::endl;
 
-	// 1) Pakiet UDP: 6 x double = 48 bajtów (format OpenTracka - nie może się zmienić)
+	// A rejected measurement must not contaminate the next pose.
+    {
+        OneEuroFilter f(1);
+        float x = std::numeric_limits<float>::quiet_NaN();
+        f.filter(&x,&x);
+        x = 10;
+        f.filter(&x,&x);
+        f.checkpoint();
+        x = 90;
+        f.filter(&x,&x);
+        f.rollback();
+        x = 10;
+        f.filter(&x,&x);
+        if (!std::isfinite(x) || std::abs(x-10.f) > .001f) fail("One Euro recovery");
+        FaceData d;
+        FaceData copy = d;
+        copy.face_coords[0] = 100;
+        if (d.face_coords[0] != 0) fail("Pose storage aliased");
+    }
+
+    // 1) Pakiet UDP: 6 x double = 48 bajtów (format OpenTracka - nie może się zmienić)
 	static_assert(sizeof(double) * 6 == 48, "OpenTrack packet must be 48 bytes");
 	{
 		// Port testowy (nie 4242), żeby nie wysłać niczego do działającego OpenTracka.
@@ -131,7 +153,11 @@ static int run_self_test()
 
 		try
 		{
-			long long worst_ms = 0;
+			FaceData landmarks;
+            t->benchmark_landmarks(noise, landmarks);
+            for (float v : landmarks.landmark_coords)
+                if (!std::isfinite(v)) { fail("non-finite landmark: " + name); break; }
+            long long worst_ms = 0;
 			for (cv::Mat* img : { &black, &noise, &black, &noise })
 			{
 				cv::Mat frame = img->clone();
@@ -200,8 +226,8 @@ int main(int argc, char *argv[])
     if (state.onnx_set_dynamic) {
         omp_set_dynamic(state.onnx_dynamic);
     }
-    // Ta wersja ONNX Runtime liczy na OpenMP - liczbę wątków ustawia prefs.ini (onnx_num_threads).
-    std::cout << "[ONNX] OpenMP threads: " << omp_get_max_threads() << std::endl;
+    // ONNX session thread count is passed directly to the factory.
+    std::cout << "[OpenMP] threads: " << omp_get_max_threads() << std::endl;
 
     QApplication app(argc, argv);
     apply_dark_theme(app);

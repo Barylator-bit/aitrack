@@ -15,9 +15,7 @@ public:
         static SessionSingleton INSTANCE;
         return INSTANCE;
     }
-    ~SessionSingleton() {
-        enviro->release();
-    }
+    ~SessionSingleton() = default;
 private:
 
     SessionSingleton() {

@@ -22,7 +22,7 @@ public:
 												  TRACKER_TYPE type= TRACKER_TYPE::TRACKER_FAST,
 												  float x_scale = 1.0f,
 												  float y_scale = 2.0f,
-												  float z_scale = 1.0f);
+												  float z_scale = 1.0f, int threads = 1);
 
 	/**
 	* Set the list with the string identifiers of the available models.
