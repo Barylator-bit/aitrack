@@ -157,8 +157,9 @@ Locally: Visual Studio 2022 (MSVC v143) and Qt 5.15.2 (msvc2019_64). Qt Visual S
 
 1. `git clone --recursive` (spdlog is a submodule).
 2. In PowerShell: `.\scripts\get-dependencies.ps1` — downloads OpenCV 4.6.0, libusb 1.0.23 and ONNX Runtime 1.20.1 into `Dependencies\` and verifies each file's SHA256 checksum (needs 7-Zip).
-3. Build `Camera.sln` in *Release x64* with `/p:QtInstall=<path to Qt 5.15.2 msvc2019_64>`.
-4. Check the result without a camera: `AITracker.exe --self-test` loads every model, runs it on test images and checks the 48-byte OpenTrack packet (exit code 0 = OK). GitHub Actions runs this after every build.
+3. For manual packaging install Python 3.11 with `pip install onnx==1.17.0 numpy==1.26.4`. After copying models to the output folder, run `python scripts/prepare-model.py models/lm_fast_exp1.onnx dist/AITracker/models/lm_fast_exp1.onnx` (adjust the output path). This specializes the legacy Very-Fast model to one frame per call. Leave the source model unchanged. Both Windows workflows do this automatically.
+4. Build `Camera.sln` in *Release x64* with `/p:QtInstall=<path to Qt 5.15.2 msvc2019_64>`.
+5. Check the result without a camera: `AITracker.exe --self-test` loads every model, runs it on test images and checks the 48-byte OpenTrack packet (exit code 0 = OK). GitHub Actions runs this after every build.
 
 ### Releases
 

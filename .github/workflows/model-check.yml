@@ -18,14 +18,20 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -q onnx==1.17.0 onnxruntime==1.20.1 numpy==1.26.4
-      - run: |
+      - run: python scripts/prepare-model.py models/lm_fast_exp1.onnx fixed.onnx
+      - name: Compare original ONNX semantics to the single-image export
+        run: |
           python - <<'PY'
+          import numpy as np
           import onnx
-          m=onnx.load("models/lm_fast_exp1.onnx")
-          print(m.opset_import)
-          for n in m.graph.node:
-              print(n.name, n.op_type, list(n.input), list(n.output), [(a.name,list(a.ints),a.i) for a in n.attribute])
-          print("inputs", [(v.name,[d.dim_value for d in v.type.tensor_type.shape.dim]) for v in m.graph.input])
-          print("weights",[(w.name,list(w.dims)) for w in m.graph.initializer][-15:])
-          print("intermediates",len(m.graph.value_info))
+          import onnxruntime as ort
+          from onnx.reference import ReferenceEvaluator
+          original = ReferenceEvaluator(onnx.load("models/lm_fast_exp1.onnx"))
+          fixed = ort.InferenceSession("fixed.onnx", providers=["CPUExecutionProvider"])
+          rng = np.random.default_rng(42)
+          for x in [np.zeros((1,1,114,114),dtype=np.float32), rng.standard_normal((1,1,114,114)).astype(np.float32)]:
+              a = original.run(None, {"input":x})[0].reshape(-1)
+              b = fixed.run(None, {"input":x})[0].reshape(-1)
+              print("Max absolute difference:", np.max(np.abs(a-b)))
+              np.testing.assert_allclose(a,b,rtol=1e-4,atol=1e-5)
           PY
