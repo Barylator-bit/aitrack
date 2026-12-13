@@ -317,8 +317,8 @@ bool PositionSolver::solve_rotation(FaceData* face_data)
 
     // Zapamiętaj SUROWE rozwiązanie jako punkt startowy następnej klatki.
     // Musi to być PRZED get_euler(), bo ta funkcja nadpisuje rvec kątami Eulera.
-    rv = { rvec.at<double>(0, 0), rvec.at<double>(1, 0), rvec.at<double>(2, 0) };
-    tv = { tvec.at<double>(0, 0), tvec.at<double>(1, 0), tvec.at<double>(2, 0) };
+    const auto rawR = cv::Vec3d(rvec.at<double>(0),rvec.at<double>(1),rvec.at<double>(2));
+    const auto rawT = cv::Vec3d(tvec.at<double>(0),tvec.at<double>(1),tvec.at<double>(2));
 
     get_euler(rvec, tvec);
 
@@ -342,6 +342,8 @@ bool PositionSolver::solve_rotation(FaceData* face_data)
     std::cout << face_data->to_string() << std::endl; // disable copy constructor and output to std::cout
 #endif
 
+    rv = {rawR[0], rawR[1], rawR[2]};
+    tv = {rawT[0], rawT[1], rawT[2]};
     face_data->pose_valid = true;
     return true;
 }

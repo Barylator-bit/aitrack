@@ -75,18 +75,54 @@ StandardTracker::~StandardTracker()
 void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter)
 {
     face_data.pose_valid = false;
-    detect_face(image, face_data); 
+    auto& d = face_data;
+    const cv::Rect bounds(0,0,image.cols,image.rows);
+    const bool reuse = remaining > 0 && !region.empty() && (region & bounds) == region;
+    if (reuse) {
+        d.face_detected = true;
+        d.face_coords[0] = region.x;
+        d.face_coords[1] = region.y;
+        d.face_coords[2] = region.br().x;
+        d.face_coords[3] = region.br().y;
+    }
+    bool tracked = reuse && estimate(image, d, filter);
+    if (!tracked) {
+        remaining = 0;
+        detect_face(image,d);
+        region = cv::Rect();
+        if (!d.face_detected || !estimate(image,d,filter)) return;
+        remaining = interval - 1;
+    } else --remaining;
 
-    if (face_data.face_detected)
+    if (interval == 1) return;
+    // Landmark coordinates in this model are row, column. Follow the
+    // displacement of the feature centroid; only the detector changes size.
+    cv::Point2f center(0,0);
+    for (int i=0; i<66; ++i) {
+        center.x += d.landmark_coords[2*i+1]/66.f;
+        center.y += d.landmark_coords[2*i]/66.f;
+    }
+    int* b = d.face_coords;
+    region = cv::Rect(b[0], b[1], b[2]-b[0], b[3]-b[1]);
+    if (tracked) {
+        const auto delta = center - anchor;
+        region.x += cvRound(delta.x);
+        region.y += cvRound(delta.y);
+        if ((region & bounds) != region || std::abs(delta.x) > region.width*.12f ||
+            std::abs(delta.y) > region.height*.12f) remaining = 0;
+    }
+    anchor = center;
+}
 
-    {
+bool StandardTracker::estimate(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter)
+{
          // Zabezpieczenie: zbyt mały/odwrócony prostokąt twarzy (np. twarz na skraju kadru)
         // powodował wyjątek OpenCV przy wycinaniu obrazu.
         if (face_data.face_coords[2] - face_data.face_coords[0] < 8 ||
             face_data.face_coords[3] - face_data.face_coords[1] < 8)
         {
             face_data.face_detected = false;
-            return;
+            return false;
         }
         cv::Point p1(face_data.face_coords[0], face_data.face_coords[1]);
         cv::Point p2(face_data.face_coords[2], face_data.face_coords[3]);
@@ -107,19 +143,21 @@ void StandardTracker::predict(cv::Mat& image, FaceData& face_data, const std::un
         for (int i = 0; i < 132; ++i)
             if (!std::isfinite(face_data.landmark_coords[i])) {
                 face_data.face_detected = false;
-                return;
+                return false;
             }
         if (filter) {
             landmark_filter->checkpoint();
             landmark_filter->filter(face_data.landmark_coords, face_data.landmark_coords);
         }
-        if (!solver->solve_rotation(&face_data) && filter)
-            landmark_filter->rollback();
-    }
+        const bool ok = solver->solve_rotation(&face_data);
+        if (!ok && filter) landmark_filter->rollback();
+        return ok;
 }
 
 void StandardTracker::reset_state()
 {
+    remaining = 0;
+    region = cv::Rect();
     if (solver)
         solver->reset();
     if (landmark_filter)
@@ -154,6 +192,11 @@ int StandardTracker::get_center_weighted_faces_row(const cv::Mat& image, const c
     // get center coordinates for image
     float image_center_x = (float)(image.cols / 2);
     float image_center_y = (float)(image.rows / 2);
+    // Prefer the previously tracked face over a bystander at frame centre.
+    if (!region.empty()) {
+        image_center_x = (region.x + .5f*region.width) * image.cols / sourceWidth;
+        image_center_y = (region.y + .5f*region.height) * image.rows / sourceHeight;
+    }
 
     float smallest_distance_squared = 0.0f;
     int   center_weighted_face_row  = -1;
@@ -180,7 +223,10 @@ int StandardTracker::get_center_weighted_faces_row(const cv::Mat& image, const c
 void StandardTracker::detect_face(const cv::Mat& image, FaceData& face_data)
 
 {
-    cv::Mat resized, faces;
+    sourceWidth = image.cols;
+    sourceHeight = image.rows;
+    cv::Mat& resized = smallFace;
+    cv::Mat faces;
     cv::resize(image, resized, cv::Size(114, 114), NULL, NULL, cv::INTER_LINEAR);
 
     float width = (float)image.cols;
@@ -233,11 +279,10 @@ void StandardTracker::detect_face(const cv::Mat& image, FaceData& face_data)
 
 void StandardTracker::detect_landmarks(const cv::Mat& image, int x0, int y0, float scale_x, float scale_y, FaceData& face_data)
 {
-    cv::Mat resized;
-    cv::resize(image, resized, cv::Size(224, 224), NULL, NULL, cv::INTER_LINEAR);
-    resized.convertTo(resized, CV_32F);
-    cv::cvtColor(resized, resized, cv::COLOR_BGR2RGB);
-    improc.normalize_and_transpose(resized, buffer_data); // combine methods
+    cv::resize(image, netBytes, cv::Size(224, 224));
+    netBytes.convertTo(netFloat, CV_32F);
+    cv::cvtColor(netFloat, netInput, cv::COLOR_BGR2RGB);
+    improc.normalize_and_transpose(netInput, buffer_data); // combine methods
 
     Ort::Value input_tensor = Ort::Value::CreateTensor<float>(memory_info, buffer_data, tensor_input_size, tensor_input_dims, 4);
 
@@ -348,15 +393,11 @@ EfficientTracker::EfficientTracker(std::unique_ptr<PositionSolver> solver, std::
 
 void EfficientTracker::detect_landmarks(const cv::Mat& image, int x0, int y0, float scale_x, float scale_y, FaceData& face_data)
 {
-    cv::Mat resized;
-    cv::resize(image, resized, cv::Size(114, 114), NULL, NULL, cv::INTER_LINEAR);
-    resized.convertTo(resized, CV_32F);
-    cv::cvtColor(resized, resized, cv::COLOR_BGR2GRAY);
-    resized = resized / 255.0;
-
-    // standarization
-    resized = resized - 0.445313568967;
-    resized = resized / 0.269246187;
+    cv::resize(image, netBytes, cv::Size(114,114));
+    netBytes.convertTo(netFloat, CV_32F);
+    cv::Mat& resized = netInput;
+    cv::cvtColor(netFloat, resized, cv::COLOR_BGR2GRAY);
+    resized.convertTo(resized, CV_32F, 1.0/(255.0*0.269246187), -0.445313568967/0.269246187);
 
     Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
         this->memory_info, 

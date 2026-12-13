@@ -29,7 +29,9 @@ public:
 	// a longer face loss or a change of the image source.
 	virtual void reset_state() {};
 
-	virtual ~ITracker() {};
+	virtual void set_interval(int) {}
+    virtual void benchmark_landmarks(const cv::Mat&, FaceData&) {}
+    virtual ~ITracker() {};
 };
 
 
@@ -44,9 +46,19 @@ public:
 	void calibrate(FaceData& face_data);
 	TrackerMetadata get_metadata();
 	void reset_state() override;
+    void set_interval(int n) override { interval = (std::max)(1, (std::min)(8,n)); reset_state(); }
+    void benchmark_landmarks(const cv::Mat& img, FaceData& d) override {
+        detect_landmarks(img,0,0,1,1,d);
+    }
 
 protected:
-	ImageProcessor improc;
+	int sourceWidth = 1, sourceHeight = 1;
+    int interval = 1, remaining = 0;
+    cv::Rect region;
+    cv::Point2f anchor;
+    cv::Mat smallFace, netBytes, netFloat, netInput;
+    bool estimate(cv::Mat& image, FaceData& face_data, const std::unique_ptr<IFilter>& filter);
+    ImageProcessor improc;
 	Ort::AllocatorWithDefaultOptions allocator = {};
 	const OrtMemoryInfo* memory_info;
 
