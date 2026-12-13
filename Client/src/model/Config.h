@@ -1,4 +1,5 @@
 #pragma once
+#include "../camera/CaptureOptions.h"
 
 #include <string>
 #include <QSettings>
@@ -31,6 +32,8 @@ struct ConfigData
 	int num_cameras_detected;
 	int cam_exposure;
 	int cam_gain;
+    CaptureOptions capture;
+    std::vector<int> camera_indices;
 
 	bool onnx_set_env_threads;
 	int onnx_env_threads;

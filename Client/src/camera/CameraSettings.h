@@ -1,15 +1,17 @@
 #pragma once
+#include "CaptureOptions.h"
 
 struct CameraSettings
 {
-	int exposure;
+	CaptureOptions capture;
+    int exposure;
 	int gain;
 	int fps;
 	int width;
 	int height;
 
 	CameraSettings();
-	CameraSettings(CameraSettings& settings);
+	CameraSettings(const CameraSettings&) = default;
 	~CameraSettings();
 };
 

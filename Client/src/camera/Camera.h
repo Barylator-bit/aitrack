@@ -9,7 +9,10 @@ public:
 	int width, height, fps;
 	bool is_valid = false;
 
-	virtual void start_camera() = 0;
+	virtual ~Camera() = default;
+    virtual int device_index() const { return -1; }
+    virtual std::string capture_info() const { return "Special camera"; }
+    virtual void start_camera() = 0;
 	virtual void stop_camera() = 0;
 	/**
 	* Copies the next frame (BGR, width x height x 3 bytes) into buffer.

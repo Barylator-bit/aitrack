@@ -10,14 +10,5 @@ CameraSettings::CameraSettings()
 	fps = 30;
 }
 
-CameraSettings::CameraSettings(CameraSettings& settings)
-{
-	exposure = settings.exposure;
-	gain = settings.gain;
-	fps = settings.fps;
-	width = settings.width;
-	height = settings.height;
-}
-
 CameraSettings::~CameraSettings()
 {}

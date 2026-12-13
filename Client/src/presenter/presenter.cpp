@@ -53,6 +53,7 @@ Presenter::Presenter(IView& view, std::unique_ptr<TrackerFactory>&& t_factory, s
 		throw std::runtime_error("Error querying cameras");
 	}
 	logger->info("Number of recognized cameras: {}", all_cameras.size());
+    for (auto& camera : all_cameras) state.camera_indices.push_back(camera->device_index());
 
 	if (all_cameras.size() == 0)
 	{
@@ -219,12 +220,19 @@ void Presenter::run_loop()
     bool pending = false;
     Clock::time_point captured;
     std::atomic<int> replaced{0}, missed{0};
+    int incoming=0;
+    double longestGap=0;
+    logger->info("[Capture] camera={} target={}x{}@{} backend={} format={} exposureMode={} exposureValue={} model={} threads={} ROI={} preview={}",
+        cam->device_index(),cam->width,cam->height,cam->fps,state.capture.backend,state.capture.name(),
+        state.capture.exposureMode,state.capture.exposureValue,state.selected_model,
+        state.onnx_set_num_threads ? state.onnx_num_threads : 1,state.detection_interval,state.preview_fps);
     std::string cameraError;
     t->set_interval(state.detection_interval);
     std::thread capture([&] {
         try {
             cam->start_camera();
             auto last = Clock::now();
+            bool first=true;
             while (run) {
                 if (!cam->get_frame(writing.data)) {
                     ++missed;
@@ -233,9 +241,14 @@ void Presenter::run_loop()
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                     continue;
                 }
-                last = Clock::now();
+                const auto now=Clock::now();
+                const double gap=first ? 0 : std::chrono::duration<double,std::milli>(now-last).count();
+                last=now;
+                if (first) { logger->info("[Camera] {}",cam->capture_info()); first=false; }
                 {
                     std::lock_guard<std::mutex> guard(lock);
+                    ++incoming;
+                    longestGap=(std::max)(longestGap,gap);
                     if (pending) ++replaced;
                     std::swap(writing, latest);
                     captured = last;
@@ -254,7 +267,7 @@ void Presenter::run_loop()
         FaceData d{};
         double packet[6]{};
         auto start = Clock::now(), next = start, previewDue = start, valid = start;
-        bool resetNeeded = false;
+        bool resetNeeded = false, firstMeasurement=true;
         int frames = 0, faces = 0, accepted = 0, previews = 0, reprojCount = 0;
         double inference = 0, reproj = 0, worstReproj = 0;
         std::vector<double> latency;
@@ -272,6 +285,7 @@ void Presenter::run_loop()
                 stamp = captured;
             }
             const auto before = Clock::now();
+            if (firstMeasurement) { start=next=previewDue=stamp; firstMeasurement=false; }
             t->predict(image, d, filter);
             const auto after = Clock::now();
             if (!run) break;
@@ -309,12 +323,18 @@ void Presenter::run_loop()
             if (elapsed >= 1.0) {
                 std::sort(latency.begin(), latency.end());
                 const double p95 = latency.empty() ? -1 : latency[(95*latency.size()-1)/100];
+                int count;
+                double maxGap;
+                {
+                    std::lock_guard<std::mutex> guard(lock);
+                    count=incoming; incoming=0; maxGap=longestGap; longestGap=0;
+                }
                 char stats[512], title[144];
-                std::snprintf(title, sizeof(title), "%.1f FPS | AI %.2f ms | UDP p95 %.2f ms | rejected %d",
-                              frames/elapsed, inference/frames, p95, faces-accepted);
-                std::snprintf(stats, sizeof(stats), "[Stats] %s | face %d/%d, pose ok %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d | replaced %d",
+                std::snprintf(title, sizeof(title), "Cam %.1f | Track %.1f FPS | AI %.2f ms | UDP p95 %.2f ms | rejected %d",
+                              count/elapsed, frames/elapsed, inference/frames, p95, faces-accepted);
+                std::snprintf(stats, sizeof(stats), "[Stats] %s | face %d/%d, pose ok %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d | replaced %d | max gap %.1f ms",
                     title, faces, frames, accepted, reproj/(std::max)(1,reprojCount), worstReproj,
-                    previews/elapsed, missed.exchange(0), replaced.exchange(0));
+                    previews/elapsed, missed.exchange(0), replaced.exchange(0), maxGap);
                 std::cout << stats << std::endl;
                 logger->info("{}", stats);
                 { std::lock_guard<std::mutex> guard(displayLock); statusLine = title; }
@@ -410,6 +430,7 @@ CameraSettings Presenter::build_camera_params()
 	camera_settings.exposure = state.cam_exposure;
 	camera_settings.gain = state.cam_gain;
 	camera_settings.fps = state.video_fps;
+    camera_settings.capture = state.capture;
 	camera_settings.width = state.video_width;
 	camera_settings.height = state.video_height;
 	return camera_settings;
@@ -488,6 +509,8 @@ void Presenter::save_prefs(const ConfigData& data)
         previewEnabled = paint && view->wants_preview();
         ConfigData saved = conf_mgr->getConfig();
         saved.model_names = state.model_names;
+    d.camera_indices = state.camera_indices;
+        saved.camera_indices = state.camera_indices;
         saved.num_cameras_detected = state.num_cameras_detected;
         saved.show_video_feed = paint;
         conf_mgr->updateConfig(saved);
@@ -516,6 +539,8 @@ void Presenter::save_prefs(const ConfigData& data)
     state.onnx_set_num_threads = data.onnx_set_num_threads;
     state.detection_interval = data.detection_interval;
     state.preview_fps = data.preview_fps;
+    if (data.selected_camera < 0 || data.selected_camera >= int(all_cameras.size())) return;
+    state.capture = data.capture;
     state.selected_camera = data.selected_camera;
 	state.cam_exposure = data.cam_exposure;
 	state.cam_gain = data.cam_gain;
