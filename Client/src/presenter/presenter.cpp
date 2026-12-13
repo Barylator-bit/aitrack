@@ -10,6 +10,7 @@
 #include <QColor>
 
 #include "presenter.h"
+#include "../camera/LightCorrection.h"
 #include "opencv2/opencv.hpp"
 
 #include "../camera/CameraFactory.h"
@@ -208,8 +209,6 @@ void Presenter::run_loop()
     const auto box = color_to_bgr(state.color_box, "#0A84FF");
     const auto good = color_to_bgr(state.color_points_ok, "#30D158");
     const auto bad = color_to_bgr(state.color_points_rejected, "#FFA500");
-    const auto period = std::chrono::duration_cast<Clock::duration>(
-        std::chrono::duration<double>(1.0 / (std::max)(1, state.video_fps)));
     const auto previewPeriod = std::chrono::microseconds(1000000 / state.preview_fps);
     // Producer, mailbox and consumer each own a different allocation.
     cv::Mat writing(cam->height, cam->width, CV_8UC3);
@@ -227,6 +226,7 @@ void Presenter::run_loop()
         cam->device_index(),cam->width,cam->height,cam->fps,state.capture.backend,state.capture.name(),
         state.capture.exposureMode,state.capture.exposureValue,state.selected_model,
         state.onnx_set_num_threads ? state.onnx_num_threads : 1,state.detection_interval,state.preview_fps);
+    logger->info("[Timing] camera-paced, light correction={}",state.capture.light);
     std::string cameraError;
     t->set_interval(state.detection_interval);
     std::thread capture([&] {
@@ -268,10 +268,14 @@ void Presenter::run_loop()
     try {
         FaceData d{};
         double packet[6]{};
-        auto start = Clock::now(), next = start, previewDue = start, valid = start;
+        auto start = Clock::now(), previewDue = start, valid = start;
         bool resetNeeded = false, firstMeasurement=true, firstWindow=true;
         int frames = 0, faces = 0, accepted = 0, previews = 0, reprojCount = 0;
         double inference = 0, reproj = 0, worstReproj = 0;
+        LightCorrection light;
+        double brightness=0, gammaSum=0, correctionMs=0;
+        std::vector<double> queueTimes;
+        queueTimes.reserve(256);
         std::vector<double> latency;
         latency.reserve(256);
         const bool debug = std::getenv("AITRACK_DEBUG_FRAMES") != nullptr;
@@ -288,11 +292,17 @@ void Presenter::run_loop()
             }
             const auto before = Clock::now();
             if (firstMeasurement) {
-                start=next=previewDue=stamp;
+                start=previewDue=stamp;
                 firstMeasurement=false;
                 // The first observation establishes the interval origin.
                 
             }
+            queueTimes.push_back(std::chrono::duration<double,std::milli>(before-stamp).count());
+            light.apply(image,state.capture.light);
+            brightness+=light.brightness;
+            gammaSum+=light.gamma;
+            const auto aiStart=Clock::now();
+            correctionMs+=std::chrono::duration<double,std::milli>(aiStart-before).count();
             t->predict(image, d, filter);
             const auto after = Clock::now();
             if (!run) break;
@@ -313,12 +323,12 @@ void Presenter::run_loop()
                 const double err = t->get_last_reprojection_error();
                 if (err >= 0) { reproj += err; ++reprojCount; worstReproj = (std::max)(worstReproj, err); }
             }
-            const double ms = std::chrono::duration<double, std::milli>(after-before).count();
+            const double ms = std::chrono::duration<double, std::milli>(after-aiStart).count();
             inference += ms;
             ++frames;
             if (debug) std::cout << "[Frame] tracking_ms=" << ms << " pose=" << ok << '\n';
-            if (previewEnabled && after >= previewDue) {
-                previewDue = (std::max)(previewDue+previewPeriod, after+previewPeriod/2);
+            if (previewEnabled && stamp + previewPeriod/3 >= previewDue) {
+                previewDue = (std::max)(previewDue+previewPeriod, stamp+previewPeriod*2/3);
                 if (d.face_detected) paint_predictions(image, d, box, ok ? good : bad);
                 cv::cvtColor(image, rgb, cv::COLOR_BGR2RGB);
                 std::lock_guard<std::mutex> guard(displayLock);
@@ -329,6 +339,9 @@ void Presenter::run_loop()
             const double elapsed = std::chrono::duration<double>(after-start).count();
             if (elapsed >= 1.0) {
                 std::sort(latency.begin(), latency.end());
+                std::sort(queueTimes.begin(),queueTimes.end());
+                double wait95=queueTimes[(95*queueTimes.size()-1)/100];
+                double poseRate=accepted*(frames-(firstWindow?1.:0.))/frames/elapsed;
                 const double p95 = latency.empty() ? -1 : latency[(95*latency.size()-1)/100];
                 double cameraRate, maxGap;
                 {
@@ -338,25 +351,24 @@ void Presenter::run_loop()
                     captureWindow=captured; incoming=0; maxGap=longestGap; longestGap=0;
                 }
                 char stats[512], title[144];
-                std::snprintf(title, sizeof(title), "Cam %.1f | Track %.1f FPS | AI %.2f ms | UDP p95 %.2f ms | rejected %d",
-                              cameraRate, (frames-(firstWindow ? 1 : 0))/elapsed, inference/frames, p95, faces-accepted);
-                std::snprintf(stats, sizeof(stats), "[Stats] %s | face %d/%d, pose ok %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d | replaced %d | max gap %.1f ms",
+                std::snprintf(title, sizeof(title), "Cam %.1f | Track %.1f FPS | Pose %.1f/s | AI %.2f ms | UDP p95 %.2f ms | rejected %d",
+                              cameraRate, (frames-(firstWindow ? 1 : 0))/elapsed, poseRate, inference/frames, p95, faces-accepted);
+                std::snprintf(stats, sizeof(stats), "[Stats] %s | face %d/%d, pose ok %d | reproj avg %.4f max %.4f | preview %.1f fps | missed %d | replaced %d | max gap %.1f ms | queue p95 %.2f ms | luma %.1f gamma %.2f correction %.2f ms",
                     title, faces, frames, accepted, reproj/(std::max)(1,reprojCount), worstReproj,
-                    previews/elapsed, missed.exchange(0), replaced.exchange(0), maxGap);
+                    previews/elapsed, missed.exchange(0), replaced.exchange(0), maxGap, wait95, brightness/frames, gammaSum/frames, correctionMs/frames);
                 std::cout << stats << std::endl;
                 logger->info("{}", stats);
                 { std::lock_guard<std::mutex> guard(displayLock); statusLine = title; }
                 frames = faces = accepted = previews = reprojCount = 0;
                 inference = reproj = worstReproj = 0;
                 latency.clear();
+                queueTimes.clear();
+                brightness=gammaSum=correctionMs=0;
                 firstWindow=false;
                 start = after;
             }
-            // Absolute deadlines avoid rounding to whole milliseconds. Never sleep
-            // an extra period if the camera or inference already set the pace.
-            next = (std::max)(next + period, before + period/2);
-            while (run && Clock::now() < next)
-                std::this_thread::sleep_until((std::min)(next, Clock::now()+std::chrono::milliseconds(10)));
+            // The mailbox wait is the only pacer. A second software clock
+            // can drift against the camera and periodically delay fresh poses.
         }
     } catch (const std::exception& e) { failure = e.what(); }
     catch (...) { failure = "Tracking failed"; }
@@ -610,14 +622,13 @@ void Presenter::calibrate_face(IView& calibration_view)
 		cam->start_camera();
 		this->logger->info("Camera {} started capturing", state.selected_camera);
 		t->set_interval(1);
-        const auto frame_duration = std::chrono::duration<double>(1.0/(std::max)(1,state.video_fps));
+        LightCorrection calibrationLight;
 		auto calibration_start = std::chrono::steady_clock::now();
 
 		// 10 klatek z kamery, najwyżej 5 sekund.
 		int frames = 0;
 		while (frames < 10 && std::chrono::steady_clock::now() - calibration_start < std::chrono::seconds(5))
 		{
-			auto loop_start_time = std::chrono::steady_clock::now();
 			if (!cam->get_frame(video_tex_pixels.get()))
 			{
 				QApplication::processEvents();
@@ -627,7 +638,8 @@ void Presenter::calibrate_face(IView& calibration_view)
 			frames++;
 			cv::Mat mat(cam->height, cam->width, CV_8UC3, video_tex_pixels.get());
 
-			t->predict(mat, d, this->filter);
+			calibrationLight.apply(mat,state.capture.light);
+            t->predict(mat, d, this->filter);
 
 			if (d.face_detected && d.pose_valid)
 			{
@@ -646,9 +658,6 @@ void Presenter::calibrate_face(IView& calibration_view)
 			calibration_view.paint_video_frame(preview);
 
 			QApplication::processEvents();
-
-			
-			std::this_thread::sleep_until(loop_start_time + frame_duration);
 		}
 		if (frames == 0)
 			camera_error = true;

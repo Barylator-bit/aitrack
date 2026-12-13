@@ -68,6 +68,7 @@ void ConfigMgr::updateConfig(const ConfigData& data)
 	conf.setValue("stabilize_landmarks", data.use_landmark_stab);
 	conf.setValue("fps", data.video_fps);
     conf.setValue("capture_backend", data.capture.backend);
+    conf.setValue("light_correction", data.capture.light);
     conf.setValue("capture_format", data.capture.format);
     conf.setValue("capture_exposure_mode", data.capture.exposureMode);
     conf.setValue("capture_exposure_value", data.capture.exposureValue);
@@ -135,6 +136,8 @@ ConfigData ConfigMgr::getConfig()
     if (c.detection_interval < 1 || c.detection_interval > 8) c.detection_interval = 1;
     if (c.preview_fps < 1 || c.preview_fps > 30) c.preview_fps = 15;
     c.capture.backend = conf.value("capture_backend",0).toInt();
+    c.capture.light = conf.value("light_correction",1).toInt();
+    if (c.capture.light<0 || c.capture.light>2) c.capture.light=1;
     c.capture.format = conf.value("capture_format",0).toInt();
     c.capture.exposureMode = conf.value("capture_exposure_mode",0).toInt();
     c.capture.exposureValue = conf.value("capture_exposure_value",-6).toInt();

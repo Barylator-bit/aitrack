@@ -205,7 +205,7 @@ void ConfigWindow::cameraDialog()
     dlg.setWindowTitle("Camera benchmark");
     dlg.resize(640,550);
     QVBoxLayout layout(&dlg);
-    QLabel intro("Compare camera delivery without AI or OpenTrack. Each test uses 2 seconds of warm-up and 4 seconds of measurements. No images are saved.");
+    QLabel intro("Keep your face in view. Each trial warms up for 2 s and measures tracking for 4 s. No video is saved and no UDP is sent.");
     intro.setWordWrap(true);
     layout.addWidget(&intro);
     if (saved_conf.camera_indices.size()>1) {
@@ -216,7 +216,9 @@ void ConfigWindow::cameraDialog()
     QWidget controls;
     QFormLayout form(&controls);
     form.setContentsMargins(0,0,0,0);
-    QComboBox backend,format,exposure,modes;
+    QComboBox backend,format,exposure,modes,light;
+    light.addItems({"Off","Adaptive gamma","Low light (gamma + CLAHE)"});
+    light.setCurrentIndex(cameraOptions.light);
     backend.addItems({"Auto (legacy)","DirectShow","Media Foundation"});
     format.addItems({"Auto","NV12","YUY2","MJPG"});
     exposure.addItems({"Keep current settings","Auto exposure","Manual exposure"});
@@ -246,7 +248,11 @@ void ConfigWindow::cameraDialog()
     form.addRow("Pixel format",&format);
     expLine.addWidget(&exposure,1); expLine.addWidget(&value);
     form.addRow("Exposure",&expLine);
-    QLabel hint("Manual values depend on the driver. Windows may keep changes after stopping. Choose Auto exposure to restore automatic control. Compare modes leaves exposure untouched.");
+    QHBoxLayout lightLine;
+    QPushButton compareLight("Compare lighting");
+    lightLine.addWidget(&light,1); lightLine.addWidget(&compareLight);
+    form.addRow("Image correction",&lightLine);
+    QLabel hint("Compare lighting uses your selected exposure. Compare modes leaves exposure untouched. Drivers can retain manual settings. Select Auto exposure to reset.");
     hint.setWordWrap(true);
     form.addRow(&hint);
     buttons.addWidget(&test); buttons.addWidget(&compare); buttons.addWidget(&windows);
@@ -283,7 +289,8 @@ void ConfigWindow::cameraDialog()
     watchdog.setSingleShot(true);
     QQueue<CaptureOptions> jobs;
     CaptureOptions current,best;
-    double bestRate=0, bestGap=0;
+    double bestRate=0, bestDelay=0;
+    bool comparingLight=false;
     bool listing=false,comparing=false,timeout=false;
     QString label;
     auto busy=[&](bool active){
@@ -295,9 +302,12 @@ void ConfigWindow::cameraDialog()
             busy(false);
             if (comparing && bestRate>0) {
                 backend.setCurrentIndex(best.backend); format.setCurrentIndex(best.format);
-                exposure.setCurrentIndex(0);
-                status.setText(QString("Suggested: %1 / %2 at %3 FPS. Review the results, then OK and Apply.")
-                    .arg(backend.currentText()).arg(format.currentText()).arg(bestRate,0,'f',1));
+                if (!comparingLight) exposure.setCurrentIndex(0);
+                light.setCurrentIndex(best.light);
+                status.setText(QString("Suggested: %1 / %2 / %4. %3 valid poses/s. Press OK, then Apply.")
+                    .arg(backend.currentText()).arg(format.currentText()).arg(bestRate,0,'f',1).arg(light.currentText()));
+            } else if (comparing) {
+                status.setText("No verified mode with at least 90% valid poses. Keep the current settings or improve lighting.");
             } else if (listing) {
                 status.setText(QString("Found %1 modes. Select a mode to fill in the fields.").arg(modes.count()-1));
             } else status.setText("Finished. Check the reported mode and measured FPS above.");
@@ -310,8 +320,14 @@ void ConfigWindow::cameraDialog()
         label=listing ? "Scan" : QString("%1 / %2 / %3x%4 @ %5").arg(backend.itemText(current.backend))
               .arg(format.itemText(current.format)).arg(w.value()).arg(h.value()).arg(fps.value());
         if (!listing) {
-            for (int v:{w.value(),h.value(),fps.value(),current.backend,current.format,current.exposureMode,current.exposureValue})
+            for (int v:{w.value(),h.value(),fps.value(),current.backend,current.format,current.exposureMode,current.exposureValue,
+                        current.light,cb_modelType->currentIndex(),useThreads ? threads : 1, interval,
+                        check_stabilization_landmarks->isChecked() ? 1 : 0})
                 args << QString::number(v);
+            args << QString::number(distance_param->text().toDouble())
+                 << QString::number(fov_param->text().toDouble())
+                 << QString::number(saved_conf.head_scale_x);
+            label+=" / "+light.itemText(current.light);
         }
         status.setText(label+" ...");
         logLine(label + (listing ? QString() : QString(" | exposure: %1").arg(exposure.itemText(current.exposureMode)) +
@@ -340,13 +356,22 @@ void ConfigWindow::cameraDialog()
                 int id=parts[4].toInt();
                 QString name=QString("%1 x %2   %3 FPS   %4").arg(parts[1],parts[2],parts[3],format.itemText(id));
                 if (modes.findText(name)<0) { modes.addItem(name,QStringList{parts[1],parts[2],parts[3],parts[4]}); logLine(name); }
-            } else if (line.startsWith("RESULT ") && parts.size()==4 && code==0) {
+            } else if (line.startsWith("RESULT ") && parts.size()==10 && code==0) {
                 const double rate=parts[1].toDouble(),gap=parts[2].toDouble();
-                logLine(QString("  %1 FPS | p95 gap %2 ms | missed reads %3").arg(rate,0,'f',2).arg(gap,0,'f',1).arg(parts[3]));
+                int poses=parts[5].toInt(),total=parts[6].toInt();
+                if (total<=0 || poses<0 || poses>total) continue;
+                double ratio=double(poses)/total, useful=rate*ratio, delay=parts[7].toDouble();
+                logLine(QString("  %1 FPS | p95 gap %2 ms | missed reads %3 | luma %4 | gamma %5")
+                    .arg(rate,0,'f',2).arg(gap,0,'f',1).arg(parts[3]).arg(parts[8]).arg(parts[9]));
+                logLine(QString("  Face %1/%2 | pose %3/%2 (%4%) | %5 valid poses/s | processing p95 %6")
+                    .arg(parts[4]).arg(total).arg(poses).arg(100*ratio,0,'f',1).arg(useful,0,'f',2)
+                    .arg(delay>=0 ? QString::number(delay,'f',2)+" ms" : QString("n/a")));
                 result=true;
-                if (comparing && !output.contains("MISMATCH") && !output.contains("RESIZED") &&
-                    (rate>bestRate+.5 || (std::abs(rate-bestRate)<=.5 && gap<bestGap))) {
-                    best=current; bestRate=rate; bestGap=gap;
+                if (comparing && ratio>=.90 && delay>=0 && !output.contains("MISMATCH") &&
+                    !output.contains("RESIZED") && !output.contains("REJECTED") &&
+                    !(current.exposureMode && output.contains("exposure unsupported")) &&
+                    (bestRate==0 || useful>bestRate+.5 || (std::abs(useful-bestRate)<=.5 && delay<bestDelay))) {
+                    best=current; bestRate=useful; bestDelay=delay;
                 }
             } else if (line.startsWith("INFO ") || line.startsWith("ERROR ")) logLine("  "+line);
         }
@@ -365,13 +390,24 @@ void ConfigWindow::cameraDialog()
         CaptureOptions opt;
         opt.backend=backend.currentIndex(); opt.format=format.currentIndex();
         opt.exposureMode=exposure.currentIndex(); opt.exposureValue=value.value();
+        opt.light=light.currentIndex();
         jobs.enqueue(opt); launch();
     });
     connect(&compare,&QPushButton::clicked,&dlg,[&]{
-        listing=false; comparing=true; bestRate=bestGap=0;
+        listing=false; comparing=true; comparingLight=false; bestRate=bestDelay=0;
         for (int id:{10,12,20,21,22}) {
-            CaptureOptions opt; opt.backend=id/10; opt.format=id%10;
+            CaptureOptions opt; opt.backend=id/10; opt.format=id%10; opt.light=light.currentIndex();
             jobs.enqueue(opt);
+        }
+        launch();
+    });
+    connect(&compareLight,&QPushButton::clicked,&dlg,[&]{
+        listing=false; comparing=true; comparingLight=true; bestRate=bestDelay=0;
+        for (int id:{0,1,2}) {
+            CaptureOptions opt;
+            opt.backend=backend.currentIndex(); opt.format=format.currentIndex();
+            opt.exposureMode=exposure.currentIndex(); opt.exposureValue=value.value();
+            opt.light=id; jobs.enqueue(opt);
         }
         launch();
     });
@@ -380,6 +416,7 @@ void ConfigWindow::cameraDialog()
     process.disconnect();
     if (process.state()!=QProcess::NotRunning) { process.kill(); process.waitForFinished(2000); }
     if (decision==QDialog::Accepted) {
+        cameraOptions.light=light.currentIndex();
         cameraOptions.backend=backend.currentIndex(); cameraOptions.format=format.currentIndex();
         cameraOptions.exposureMode=exposure.currentIndex(); cameraOptions.exposureValue=value.value();
         width_selector->setValue(w.value()); height_selector->setValue(h.value()); fps_selector->setValue(fps.value());

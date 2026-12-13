@@ -93,11 +93,11 @@ Every successful build of the `master` branch gets the next version number — *
 - **Image too dark or looks odd?** Click *Camera settings (Windows)* and reset the camera settings there.
 - Keep your whole head in the frame — a cropped top of the head can break tracking.
 
-## Camera benchmark (Windows test build)
+## Camera and lighting tests
 
-With tracking stopped, open **Configuration → Camera benchmark…**. Scan modes enumerates Media Foundation NV12/YUY2/MJPG types. Compare modes times five camera configurations at the chosen dimensions and rate without saving video or changing exposure. It suggests a verified mode by measured FPS, preferring shorter p95 frame gaps for similar rates. Confirm with **OK → Apply**. DirectShow and Media Foundation can number multiple cameras differently.
+With tracking stopped, open **Configuration → Camera benchmark**. **Compare lighting** uses the chosen exposure and compares Off, Adaptive gamma (default) and Low light (gamma plus luminance CLAHE). Keep your face in view. Each trial warms up for 2 seconds and measures for about 4 seconds. No frames are saved or sent. **Compare modes** checks backend combinations without changing exposure. Camera indices may differ across backends. Manual exposure may persist in Windows.
 
-Media Foundation uses a native source reader for explicit NV12/YUY2. Other combinations use OpenCV and log the driver readback. The Auto backend retains the environment preference. Select **Keep current settings** to leave exposure untouched. Explicit exposure can persist in the driver. **Test selected** uses the chosen exposure. See `camera-test.txt` for results. The live title reports camera reads (Cam) and processed frames (Track) independently. Neither measures unique sensor images or game FPS.
+The test runs camera reads and tracking sequentially. Results include valid poses per second, face counts and p95 processing time on accepted frames. At least 90% of frames must yield valid poses for a recommendation. Within 0.5 valid poses/s prefer lower latency. Confirm with OK and Apply. See camera-test.txt. For an optional 30 FPS preview use Performance → Preview FPS. Live tracking is paced by the newest camera frame. In log.txt, queue p95 measures the wait from capture completion until processing starts. UDP p95 also includes correction, tracking and the send attempt. Neither includes sensor or game latency.
 
 ## Performance settings
 

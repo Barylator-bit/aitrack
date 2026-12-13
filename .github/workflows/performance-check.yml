@@ -30,7 +30,7 @@ jobs:
             $ver = $tag
           } else {
             $branch = ("${{ github.ref_name }}" -replace '[^A-Za-z0-9._-]', '-')
-            $ver = "$tag-$branch-cam-${{ github.run_number }}"
+            $ver = "$tag-$branch-light-${{ github.run_number }}"
           }
           Write-Host "Wersja: $ver"
           Set-Content -Encoding ascii Client\src\version.h "#pragma once`r`n`r`n// Set by the build workflow`r`n#define AITRACK_VERSION `"$ver`"`r`n"
@@ -122,6 +122,15 @@ jobs:
           $p = Start-Process -FilePath "dist\AITracker\AITracker.exe" -ArgumentList "--benchmark","60" -WorkingDirectory "dist\AITracker" -RedirectStandardOutput "bench.txt" -NoNewWindow -Wait -PassThru
           Get-Content bench.txt
           if ($p.ExitCode -ne 0 -or !(Select-String -Path bench.txt -Pattern '^RECOMMEND [0-3] [124]')) { throw 'Benchmark failed' }
+      - name: Run face benchmark on synthetic dark frames without a camera
+        shell: pwsh
+        run: |
+          foreach ($mode in 0,1,2) {
+            $params = @('--synthetic-camera-test', '0','640','480','30','2','2','2','-7',"$mode",'0','1','5','1','0.7','56','1')
+            $p = Start-Process -FilePath 'dist\AITracker\AITracker.exe' -ArgumentList $params -WorkingDirectory 'dist\AITracker' -RedirectStandardOutput "light$mode.txt" -NoNewWindow -Wait -PassThru
+            Get-Content "light$mode.txt"
+            if ($p.ExitCode -ne 0 -or !(Select-String -Path "light$mode.txt" -Pattern '^RESULT \S+ \S+ 0 0 0 8 -1 ')) { throw "Unexpected tracking result for light mode $mode" }
+          }
       - name: Verify invalid camera requests exit without opening a device
         shell: pwsh
         run: |
@@ -130,6 +139,6 @@ jobs:
           Copy-Item 'CAMERA-TEST-PL.txt' 'dist\AITracker\'
       - uses: actions/upload-artifact@v4
         with:
-          name: AITracker-camera-test
+          name: AITracker-light-test
           path: dist/AITracker/
           retention-days: 7

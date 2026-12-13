@@ -88,7 +88,7 @@ static int run_self_test()
 	using clock = std::chrono::steady_clock;
 	int failures = 0;
     if (!cameraMathTest()) { std::cout << "[SelfTest] FAIL: camera counters" << std::endl; ++failures; }
-    else std::cout << "[SelfTest] Camera counters: 15/30/60 OK" << std::endl;
+    else std::cout << "[SelfTest] Camera 15/30/60 and light correction OK" << std::endl;
 	auto fail = [&](const std::string& what) { std::cout << "[SelfTest] FAIL: " << what << std::endl; failures++; };
 
 	std::cout << "[SelfTest] AITracker " << AITRACK_VERSION << std::endl;
@@ -242,7 +242,7 @@ static int benchmark(int fps)
 
 int main(int argc, char *argv[])
 {
-    if (argc>=2 && std::strcmp(argv[1],"--camera-test")==0) return cameraCommand(argc,argv);
+    if (argc>=2 && (std::strcmp(argv[1],"--camera-test")==0 || std::strcmp(argv[1],"--synthetic-camera-test")==0)) return cameraCommand(argc,argv);
 	for (int i = 1; i < argc; i++)
 		if (std::strcmp(argv[i], "--benchmark") == 0)
             return benchmark(i+1 < argc ? std::atoi(argv[i+1]) : 60);
