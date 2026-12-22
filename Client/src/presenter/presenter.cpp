@@ -230,45 +230,62 @@ void Presenter::run_loop()
     std::string cameraError;
     t->set_interval(state.detection_interval);
     std::thread capture([&] {
-        try {
-            cam->start_camera();
-            auto last = Clock::now();
-            bool first=true;
-            while (run) {
-                if (!cam->get_frame(writing.data)) {
-                    ++missed;
-                    if (Clock::now() - last > std::chrono::seconds(3))
-                        throw std::runtime_error("No camera frames for 3 seconds");
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-                    continue;
+        // A camera that worked and then stalled is reopened for up to a minute.
+        // One that never delivered a frame fails at once (wrong mode, in use).
+        const auto giveUp = std::chrono::seconds(60);
+        bool worked=false, recovering=false;
+        auto lastGood = Clock::now();
+        while (run) {
+            std::string problem;
+            try {
+                cam->start_camera();
+                auto last = Clock::now();
+                bool first=true;
+                while (run) {
+                    if (!cam->get_frame(writing.data)) {
+                        ++missed;
+                        if (Clock::now() - last > std::chrono::seconds(3))
+                            throw std::runtime_error("No camera frames for 3 seconds");
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                        continue;
+                    }
+                    const auto now=Clock::now();
+                    const double gap=worked ? std::chrono::duration<double,std::milli>(now-lastGood).count() : 0;
+                    last=lastGood=now;
+                    worked=true;
+                    if (first) { logger->info("[Camera] {}",cam->capture_info()); first=false; }
+                    if (recovering) { logger->info("[Camera] recovered after {:.1f} s",gap/1000); recovering=false; }
+                    {
+                        std::lock_guard<std::mutex> guard(lock);
+                        if (captureWindow==Clock::time_point{}) captureWindow=now;
+                        else ++incoming;
+                        longestGap=(std::max)(longestGap,gap);
+                        if (pending) ++replaced;
+                        std::swap(writing, latest);
+                        captured = last;
+                        pending = true;
+                    }
+                    changed.notify_one();
                 }
-                const auto now=Clock::now();
-                const double gap=first ? 0 : std::chrono::duration<double,std::milli>(now-last).count();
-                last=now;
-                if (first) { logger->info("[Camera] {}",cam->capture_info()); first=false; }
-                {
-                    std::lock_guard<std::mutex> guard(lock);
-                    if (captureWindow==Clock::time_point{}) captureWindow=now;
-                    else ++incoming;
-                    longestGap=(std::max)(longestGap,gap);
-                    if (pending) ++replaced;
-                    std::swap(writing, latest);
-                    captured = last;
-                    pending = true;
-                }
-                changed.notify_one();
-            }
-        } catch (const std::exception& e) { cameraError = e.what(); }
-        catch (...) { cameraError = "Camera error"; }
+            } catch (const std::exception& e) { problem = e.what(); }
+            catch (...) { problem = "Camera error"; }
+            try { cam->stop_camera(); }
+            catch (...) { logger->warn("[Camera] shutdown failed"); }
+            if (!run) break;
+            if (!worked || Clock::now()-lastGood > giveUp) { cameraError = problem; break; }
+            logger->warn("[Camera] {}. Reopening the camera.",problem);
+            recovering=true;
+            { std::lock_guard<std::mutex> guard(displayLock); statusLine = "Camera stalled, reconnecting..."; }
+            for (int i=0; i<20 && run; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
         run = false;
         changed.notify_one();
-        try { cam->stop_camera(); }
-        catch (...) { if (cameraError.empty()) cameraError = "Camera shutdown failed"; }
     });
     try {
         FaceData d{};
         double packet[6]{};
         auto start = Clock::now(), previewDue = start, valid = start;
+        Clock::time_point previousStamp{};
         bool resetNeeded = false, firstMeasurement=true, firstWindow=true;
         int frames = 0, faces = 0, accepted = 0, previews = 0, reprojCount = 0;
         double inference = 0, reproj = 0, worstReproj = 0;
@@ -291,6 +308,12 @@ void Presenter::run_loop()
                 stamp = captured;
             }
             const auto before = Clock::now();
+            // After a camera stall the old face region and filter history are stale.
+            if (previousStamp!=Clock::time_point{} && stamp-previousStamp > std::chrono::seconds(1)) {
+                t->reset_state();
+                resetNeeded = false;
+            }
+            previousStamp = stamp;
             if (firstMeasurement) {
                 start=previewDue=stamp;
                 firstMeasurement=false;
@@ -753,7 +776,16 @@ void Presenter::close_program()
 {
     uiTick.stop();
     run = false;
-    if (worker.joinable()) worker.join();
+    if (!worker.joinable()) return;
+    // A driver call that never returns must not keep the window frozen and the
+    // process alive. Preferences are already on disk at this point.
+    for (int i=0; i<200 && !finished; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (!finished) {
+        logger->error("Tracking did not stop within 4 seconds. Forcing exit.");
+        logger->flush();
+        TerminateProcess(GetCurrentProcess(), 1);
+    }
+    worker.join();
 }
 
 void Presenter::on_update_check_completed(bool update_exists)

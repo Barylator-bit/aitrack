@@ -92,6 +92,8 @@ Every successful build of the `master` branch gets the next version number — *
 - **Smoothness depends mostly on the camera.** AITracker processes a frame in about 15 ms, but many built-in laptop webcams deliver only around 10 frames per second, especially in poor light. Good lighting on your face or an external 30–60 FPS webcam helps more than any program setting.
 - **Image too dark or looks odd?** Click *Camera settings (Windows)* and reset the camera settings there.
 - Keep your whole head in the frame — a cropped top of the head can break tracking.
+- **Camera stalls:** if a working camera stops delivering frames for 3 seconds, AITracker reopens it and keeps trying for up to a minute before stopping. *Stop tracking* works during that time.
+- **Reporting a problem:** `log.txt` is the current session, `log.1.txt` to `log.5.txt` are the previous ones (1 = most recent).
 
 ## Camera and lighting tests
 

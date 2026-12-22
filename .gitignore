@@ -349,6 +349,7 @@ healthchecksdb
 Client/models
 prefs.ini
 log.txt
+log.[1-5].txt
 
 
 # CMake

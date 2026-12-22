@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "NativeVideo.h"
+#include "TimedSlot.h"
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -7,6 +8,7 @@
 #include <mferror.h>
 #include <dshow.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 #include <opencv2/imgproc.hpp>
 #include <cmath>
 #include <sstream>
@@ -58,11 +60,35 @@ struct Mode {
     }
     double rate() const { return double(n)/d; }
 };
+struct Frame {
+    HRESULT hr = S_OK;
+    DWORD flags = 0;
+    ComPtr<IMFSample> sample;
+};
+// ReadSample without a callback blocks until the next frame, forever if the
+// camera stalls. With a callback the wait below has a deadline. The reader holds
+// its own reference, so a late callback stays valid after NativeVideo is gone.
+struct FrameCallback : Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMFSourceReaderCallback> {
+    TimedSlot<Frame> frames;
+    TimedSlot<bool> flushed;
+    STDMETHODIMP OnReadSample(HRESULT hr,DWORD,DWORD flags,LONGLONG,IMFSample* sample) override {
+        Frame f;
+        f.hr=hr; f.flags=flags; f.sample=sample;
+        frames.put(std::move(f));
+        return S_OK;
+    }
+    STDMETHODIMP OnFlush(DWORD) override { flushed.put(true); return S_OK; }
+    STDMETHODIMP OnEvent(DWORD,IMFMediaEvent*) override { return S_OK; }
+};
+constexpr std::chrono::milliseconds frameLimit(500);
 }
 struct NativeVideo::Impl {
     Runtime runtime;
     ComPtr<IMFMediaSource> source;
     ComPtr<IMFSourceReader> reader;
+    ComPtr<FrameCallback> callback;
+    bool requested=false;
     ComPtr<IAMCameraControl> control;
     long saved=0, flags=0;
     bool restore=false;
@@ -72,6 +98,10 @@ struct NativeVideo::Impl {
     ~Impl() {
         if (restore) control->Set(CameraControl_Exposure,saved,flags);
         control.Reset();
+        if (requested && reader && SUCCEEDED(reader->Flush(MF_SOURCE_READER_FIRST_VIDEO_STREAM))) {
+            bool done=false;
+            callback->flushed.take(done,frameLimit);
+        }
         reader.Reset();
         if (source) source->Shutdown();
     }
@@ -84,7 +114,12 @@ struct NativeVideo::Impl {
         requireOk(MFEnumDeviceSources(attrs.Get(),&devices.data,&devices.count),"Camera enumeration");
         if (index<0 || UINT32(index)>=devices.count) throw std::runtime_error("Camera not found");
         requireOk(devices.data[index]->ActivateObject(IID_PPV_ARGS(source.GetAddressOf())),"Camera activation");
-        requireOk(MFCreateSourceReaderFromMediaSource(source.Get(),nullptr,&reader),"Reader");
+        callback=Microsoft::WRL::Make<FrameCallback>();
+        if (!callback) throw std::runtime_error("Reader callback unavailable");
+        ComPtr<IMFAttributes> config;
+        requireOk(MFCreateAttributes(&config,1),"Reader attributes");
+        requireOk(config->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK,callback.Get()),"Reader callback");
+        requireOk(MFCreateSourceReaderFromMediaSource(source.Get(),config.Get(),&reader),"Reader");
     }
     std::string expose(CaptureOptions options) {
         std::ostringstream out;
@@ -141,9 +176,17 @@ std::string NativeVideo::start(int width,int height,int fps,CaptureOptions optio
     throw std::runtime_error("Unsupported native camera mode. Scan modes or choose Auto.");
 }
 bool NativeVideo::read(uint8_t* output) {
-    DWORD flags=0;
-    ComPtr<IMFSample> sample;
-    requireOk(impl->reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM,0,nullptr,&flags,nullptr,&sample),"Camera read");
+    if (!impl->requested) {
+        requireOk(impl->reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM,0,nullptr,nullptr,nullptr,nullptr),"Camera read");
+        impl->requested=true;
+    }
+    // On timeout the request stays pending and the next call waits for it again.
+    Frame frame;
+    if (!impl->callback->frames.take(frame,frameLimit)) return false;
+    impl->requested=false;
+    requireOk(frame.hr,"Camera read");
+    const DWORD flags=frame.flags;
+    ComPtr<IMFSample> sample=frame.sample;
     if (flags & (MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED|MF_SOURCE_READERF_ENDOFSTREAM))
         throw std::runtime_error("Camera stream changed or stopped");
     if (!sample) return false;

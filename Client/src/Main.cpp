@@ -19,8 +19,10 @@
 #include "view/DarkTitleBar.h"
 #include "model/UDPSender.h"
 #include "version.h"
+#include "camera/TimedSlot.h"
 
 #include <chrono>
+#include <thread>
 #include <limits>
 #include <algorithm>
 #include <cstdlib>
@@ -92,6 +94,23 @@ static int run_self_test()
 	auto fail = [&](const std::string& what) { std::cout << "[SelfTest] FAIL: " << what << std::endl; failures++; };
 
 	std::cout << "[SelfTest] AITracker " << AITRACK_VERSION << std::endl;
+
+	// A camera that delivers nothing must not block the reader.
+    {
+        TimedSlot<int> slot;
+        int v = 0;
+        const auto begin = clock::now();
+        const bool empty = !slot.take(v, std::chrono::milliseconds(100));
+        const auto waited = clock::now() - begin;
+        std::thread late([&] { std::this_thread::sleep_for(std::chrono::milliseconds(50)); slot.put(7); });
+        const bool delivered = slot.take(v, std::chrono::seconds(5)) && v == 7;
+        late.join();
+        const bool consumed = !slot.take(v, std::chrono::milliseconds(1));
+        if (!empty || waited < std::chrono::milliseconds(90) || waited > std::chrono::seconds(2) || !delivered || !consumed)
+            fail("camera read timeout");
+        else
+            std::cout << "[SelfTest] Camera read timeout OK" << std::endl;
+    }
 
 	// A rejected measurement must not contaminate the next pose.
     {
@@ -255,6 +274,12 @@ int main(int argc, char *argv[])
 
 
 
+    // Keep the logs of the last 5 sessions: log.1.txt is the most recent one.
+    // Failures (first run, second instance) only mean there is nothing to keep.
+    for (int i = 4; i >= 0; i--)
+        MoveFileExA(i ? ("log." + std::to_string(i) + ".txt").c_str() : "log.txt",
+                    ("log." + std::to_string(i + 1) + ".txt").c_str(), MOVEFILE_REPLACE_EXISTING);
+
     std::shared_ptr<spdlog::logger> logger;
     try
     {
@@ -268,6 +293,7 @@ int main(int argc, char *argv[])
 
 
     logger->info(" ----------  AITRACK LOG   ----------");
+    logger->info("Version {}", AITRACK_VERSION);
 
     auto conf_mgr = std::make_unique<ConfigMgr>("./prefs.ini");
     logger->info("Created/Found prefs.ini");
